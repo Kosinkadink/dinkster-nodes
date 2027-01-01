@@ -1,0 +1,1328 @@
+{
+  "nodes": {
+    "dinkster.models.vae_compute_dtype": {
+      "displayName": "VAE Calculation Format"
+    },
+    "dinkster.models.u_net_self_attention_multiply": {
+      "displayName": "UNet Self Attention Multiply"
+    },
+    "dinkster.models.u_net_cross_attention_multiply": {
+      "displayName": "UNet Cross Attention Multiply"
+    },
+    "dinkster.models.clip_attention_multiply": {
+      "displayName": "CLIP Attention Multiply"
+    },
+    "dinkster.models.u_net_temporal_attention_multiply": {
+      "displayName": "UNet Temporal Attention Multiply"
+    },
+    "dinkster.models.easy_cache": {
+      "displayName": "EasyCache"
+    },
+    "dinkster.models.lazy_cache": {
+      "displayName": "LazyCache"
+    },
+    "dinkster.models.load_clip": {
+      "displayName": "Load CLIP"
+    },
+    "dinkster.models.model_merge_simple": {
+      "displayName": "Model Merge Simple"
+    },
+    "dinkster.models.model_merge_subtract": {
+      "displayName": "Model Merge Subtract"
+    },
+    "dinkster.models.model_merge_add": {
+      "displayName": "Model Merge Add"
+    },
+    "dinkster.models.clip_merge_simple": {
+      "displayName": "CLIP Merge Simple"
+    },
+    "dinkster.models.clip_merge_subtract": {
+      "displayName": "CLIP Merge Subtract"
+    },
+    "dinkster.models.clip_merge_add": {
+      "displayName": "CLIP Merge Add"
+    },
+    "dinkster.models.model_merge_blocks_v2": {
+      "displayName": "Model Merge Blocks"
+    },
+    "dinkster.models.model_sampling_discrete": {
+      "displayName": "Model Sampling Discrete"
+    },
+    "dinkster.models.model_sampling_continuous_edm": {
+      "displayName": "Model Sampling Continuous EDM"
+    },
+    "dinkster.models.model_sampling_continuous_v": {
+      "displayName": "Model Sampling Continuous V"
+    },
+    "dinkster.models.model_sampling_stable_cascade": {
+      "displayName": "Model Sampling Stable Cascade"
+    },
+    "dinkster.models.model_sampling_sd3": {
+      "displayName": "Model Sampling SD3"
+    },
+    "dinkster.models.model_sampling_aura_flow": {
+      "displayName": "Model Sampling AuraFlow"
+    },
+    "dinkster.models.model_sampling_flux": {
+      "displayName": "Model Sampling Flux"
+    },
+    "dinkster.models.model_noise_scale": {
+      "displayName": "Model Noise Scale"
+    },
+    "dinkster.models.rescale_cfg": {
+      "displayName": "Rescale CFG"
+    },
+    "dinkster.models.model_compute_dtype": {
+      "displayName": "Model Compute Data Type"
+    },
+    "dinkster.models.model_attention_backend": {
+      "displayName": "Model Attention Method"
+    },
+    "dinkster.models.hypernetwork_loader": {
+      "displayName": "Load Hypernetwork"
+    },
+    "dinkster.models.model_patch_loader": {
+      "displayName": "Load Model Patch"
+    },
+    "dinkster.models.execution_preferences": {
+      "displayName": "Execution Preferences"
+    },
+    "dinkster.models.multi_gpu_work_units": {
+      "displayName": "Multi-GPU CFG Split"
+    },
+    "dinkster.models.select_model_device": {
+      "displayName": "Select Model Device"
+    },
+    "dinkster.models.select_clip_device": {
+      "displayName": "Select CLIP Device"
+    },
+    "dinkster.models.select_vae_device": {
+      "displayName": "Select VAE Device"
+    },
+    "dinkster.models.torch_compile_model": {
+      "displayName": "Torch Compile Model"
+    },
+    "dinkster.models.free_u": {
+      "displayName": "FreeU"
+    },
+    "dinkster.models.free_u_v2": {
+      "displayName": "FreeU V2"
+    },
+    "dinkster.models.tome_patch_model": {
+      "displayName": "ToMe Patch Model"
+    },
+    "dinkster.models.hyper_tile": {
+      "displayName": "HyperTile"
+    },
+    "dinkster.models.patch_model_add_downscale": {
+      "displayName": "Patch Model Add Downscale (Kohya Deep Shrink)"
+    },
+    "dinkster.models.scale_rope": {
+      "displayName": "Scale ROPE"
+    },
+    "dinkster.models.differential_diffusion": {
+      "displayName": "Differential Diffusion"
+    },
+    "dinkster.models.block_sparse_attention": {
+      "displayName": "Model Sparse Attention"
+    },
+    "dinkster.models.set_hook_keyframes": {
+      "displayName": "Set Hook Keyframes"
+    },
+    "dinkster.models.create_hook_keyframe": {
+      "displayName": "Create Hook Keyframe"
+    },
+    "dinkster.models.create_hook_keyframes_interpolated": {
+      "displayName": "Create Hook Keyframes Interpolated"
+    },
+    "dinkster.models.create_hook_keyframes_from_floats": {
+      "displayName": "Create Hook Keyframes from Floats"
+    },
+    "dinkster.models.hook_keyframes_from_curve": {
+      "displayName": "Hook Keyframes from Curve"
+    },
+    "dinkster.models.combine_hooks": {
+      "displayName": "Combine Hooks"
+    },
+    "dinkster.models.latent_upscale_model_loader": {
+      "displayName": "Load Latent Upscale Model"
+    },
+    "dinkster.models.create_hook_model_as_lora": {
+      "displayName": "Create Hook Model as LoRA"
+    },
+    "dinkster.models.create_hook_model_as_lora_model_only": {
+      "displayName": "Create Hook Model as LoRA (MO)"
+    },
+    "dinkster.models.create_hook_lora": {
+      "displayName": "Create Hook LoRA"
+    },
+    "dinkster.models.create_hook_lora_model_only": {
+      "displayName": "Create Hook LoRA (MO)"
+    },
+    "dinkster.models.context_windows_manual": {
+      "displayName": "Context Windows (Manual)"
+    },
+    "dinkster.models.conditioning_branches_set_properties": {
+      "displayName": "Conditioning Branches Set Properties"
+    },
+    "dinkster.models.conditioning_branches_set_properties_and_combine": {
+      "displayName": "Conditioning Branches Set Properties Combine"
+    },
+    "dinkster.models.conditioning_branches_set_default_combine": {
+      "displayName": "Conditioning Branches Set Default Combine"
+    },
+    "dinkster.models.pair_conditioning_combine": {
+      "displayName": "Conditioning Pair Combine"
+    },
+    "dinkster.models.set_clip_hooks": {
+      "displayName": "Set CLIP Hooks"
+    },
+    "dinkster.models.conditioning_timesteps_range": {
+      "displayName": "Timesteps Range"
+    },
+    "dinkster.models.vae_loader": {
+      "displayName": "Load VAE"
+    },
+    "dinkster.models.checkpoint_loader_simple": {
+      "displayName": "Load Checkpoint"
+    },
+    "dinkster.models.control_net_loader": {
+      "displayName": "Load ControlNet Model"
+    },
+    "dinkster.models.diff_control_net_loader": {
+      "displayName": "Load ControlNet Model (Difference)"
+    },
+    "dinkster.models.unet_loader": {
+      "displayName": "Load Diffusion Model"
+    },
+    "dinkster.models.clip_vision_loader": {
+      "displayName": "Load CLIP Vision"
+    },
+    "dinkster.models.style_model_loader": {
+      "displayName": "Load Style Model"
+    },
+    "dinkster.models.lora_loader": {
+      "displayName": "Load LoRA (Model and CLIP)"
+    },
+    "dinkster.models.lora_loader_model_only": {
+      "displayName": "Load LoRA"
+    },
+    "dinkster.models.load_lora_model": {
+      "displayName": "Load LoRA (Model)"
+    },
+    "dinkster.models.load_lora_text_encoder": {
+      "displayName": "Load LoRA (Text Encoder)"
+    },
+    "dinkster.models.lora_loader_bypass": {
+      "displayName": "Load LoRA (Bypass) (for Debugging)"
+    },
+    "dinkster.models.lora_loader_bypass_model_only": {
+      "displayName": "Load LoRA (Bypass, Model Only) (for Debugging)"
+    },
+    "dinkster.models.clip_save": {
+      "displayName": "CLIP Save"
+    },
+    "dinkster.models.vae_save": {
+      "displayName": "VAE Save"
+    },
+    "dinkster.models.lora_save": {
+      "displayName": "Extract and Save LoRA"
+    },
+    "dinkster.models.checkpoint_save": {
+      "displayName": "Save Checkpoint"
+    },
+    "dinkster.models.model_save": {
+      "displayName": "Model Save"
+    },
+    "dinkster.conditioning.audio_encoder_loader": {
+      "displayName": "Load Audio Encoder"
+    },
+    "dinkster.conditioning.audio_encoder_encode": {
+      "displayName": "Audio Encoder Encode"
+    },
+    "dinkster.conditioning.clip_text_encode": {
+      "displayName": "CLIP Text Encode (Prompt)"
+    },
+    "dinkster.conditioning.clip_set_last_layer": {
+      "displayName": "CLIP Set Last Layer"
+    },
+    "dinkster.conditioning.clip_vision_encode": {
+      "displayName": "CLIP Vision Encode"
+    },
+    "dinkster.conditioning.style_model_apply": {
+      "displayName": "Apply Style Model"
+    },
+    "dinkster.conditioning.clip_text_encode_controlnet": {
+      "displayName": "CLIP Text Encode (ControlNet)"
+    },
+    "dinkster.conditioning.t5_tokenizer_options": {
+      "displayName": "T5 Tokenizer Options"
+    },
+    "dinkster.conditioning.conditioning_average": {
+      "displayName": "Conditioning (Average)"
+    },
+    "dinkster.conditioning.conditioning_combine": {
+      "displayName": "Conditioning (Combine)"
+    },
+    "dinkster.conditioning.conditioning_concat": {
+      "displayName": "Conditioning (Concatenate)"
+    },
+    "dinkster.conditioning.conditioning_multiply": {
+      "displayName": "Conditioning (Multiply)"
+    },
+    "dinkster.conditioning.conditioning_set_area": {
+      "displayName": "Conditioning (Set Area)"
+    },
+    "dinkster.conditioning.conditioning_set_area_percentage": {
+      "displayName": "Conditioning (Set Area with Percentage)"
+    },
+    "dinkster.conditioning.conditioning_set_area_percentage_video": {
+      "displayName": "Conditioning (Set Area with Percentage for Video)"
+    },
+    "dinkster.conditioning.conditioning_set_area_strength": {
+      "displayName": "Conditioning (Set Area Strength)"
+    },
+    "dinkster.conditioning.conditioning_set_mask": {
+      "displayName": "Conditioning (Set Mask)"
+    },
+    "dinkster.conditioning.conditioning_zero_out": {
+      "displayName": "Conditioning Zero Out"
+    },
+    "dinkster.conditioning.conditioning_set_timestep_range": {
+      "displayName": "Conditioning Set Timestep Range"
+    },
+    "dinkster.conditioning.pi_d_conditioning": {
+      "displayName": "PiD Conditioning"
+    },
+    "dinkster.conditioning.reference_latent": {
+      "displayName": "Set Reference Latent"
+    },
+    "dinkster.conditioning.reference_multi_latent": {
+      "displayName": "Set Reference Multi Latent"
+    },
+    "dinkster.conditioning.inpaint_model_conditioning": {
+      "displayName": "Inpaint Model Conditioning"
+    },
+    "dinkster.conditioning.control_net_apply_advanced": {
+      "displayName": "Apply ControlNet"
+    },
+    "dinkster.conditioning.set_union_control_net_type": {
+      "displayName": "Set Union ControlNet Type"
+    },
+    "dinkster.conditioning.control_net_inpainting_ali_mama_apply": {
+      "displayName": "Apply ControlNet Inpainting (AliMama)"
+    },
+    "dinkster.conditioning.conditioning_loader": {
+      "displayName": "Load Conditioning"
+    },
+    "dinkster.conditioning.save_conditioning": {
+      "displayName": "Save Conditioning"
+    },
+    "dinkster.latent.empty_latent_image": {
+      "displayName": "Empty Latent Image"
+    },
+    "dinkster.latent.repeat_latent_batch": {
+      "displayName": "Repeat Latent Batch"
+    },
+    "dinkster.latent.set_latent_noise_mask": {
+      "displayName": "Set Latent Noise Mask"
+    },
+    "dinkster.latent.latent_composite": {
+      "displayName": "Latent Composite"
+    },
+    "dinkster.latent.latent_crop": {
+      "displayName": "Crop Latent"
+    },
+    "dinkster.latent.latent_multiply": {
+      "displayName": "Latent Multiply"
+    },
+    "dinkster.latent.latent_concat": {
+      "displayName": "Latent Concatenate"
+    },
+    "dinkster.latent.latent_cut": {
+      "displayName": "Latent Cut"
+    },
+    "dinkster.latent.latent_cut_to_batch": {
+      "displayName": "Latent Cut to Batch"
+    },
+    "dinkster.latent.latent_batch_seed_behavior": {
+      "displayName": "Latent Batch Seed Behavior"
+    },
+    "dinkster.latent.latent_apply_operation": {
+      "displayName": "Latent Apply Operation"
+    },
+    "dinkster.latent.latent_apply_operation_cfg": {
+      "displayName": "Latent Apply Operation CFG"
+    },
+    "dinkster.latent.latent_operation_blend": {
+      "displayName": "Latent Operation Blend"
+    },
+    "dinkster.latent.latent_operation_tonemap_reinhard": {
+      "displayName": "Latent Operation Tonemap Reinhard"
+    },
+    "dinkster.latent.latent_operation_sharpen": {
+      "displayName": "Latent Operation Sharpen"
+    },
+    "dinkster.latent.replace_video_latent_frames": {
+      "displayName": "Replace Video Latent Frames"
+    },
+    "dinkster.latent.vae_decode": {
+      "displayName": "VAE Decode"
+    },
+    "dinkster.latent.vae_encode": {
+      "displayName": "VAE Encode"
+    },
+    "dinkster.latent.vae_encode_for_inpaint": {
+      "displayName": "VAE Encode (for Inpainting)"
+    },
+    "dinkster.latent.get_latent_size": {
+      "displayName": "Latent Info"
+    },
+    "dinkster.latent.trim_video_latent": {
+      "displayName": "Trim Video Latent"
+    },
+    "dinkster.latent.normalize_video_latent_start": {
+      "displayName": "Normalize Video Latent Start"
+    },
+    "dinkster.latent.batch_latents": {
+      "displayName": "Batch Latents"
+    },
+    "dinkster.latent.rebatch_images": {
+      "displayName": "Rebatch Images"
+    },
+    "dinkster.latent.rebatch_latents": {
+      "displayName": "Rebatch Latents"
+    },
+    "dinkster.latent.empty_latent_audio": {
+      "displayName": "Empty Latent Audio"
+    },
+    "dinkster.latent.vae_encode_audio": {
+      "displayName": "VAE Encode Audio"
+    },
+    "dinkster.latent.vae_decode_audio": {
+      "displayName": "VAE Decode Audio"
+    },
+    "dinkster.latent.vae_decode_audio_tiled": {
+      "displayName": "VAE Decode Audio (Tiled)"
+    },
+    "dinkster.latent.get_audio_latent_size": {
+      "displayName": "Get Audio Latent Size"
+    },
+    "dinkster.latent.load_latent": {
+      "displayName": "Load Latent"
+    },
+    "dinkster.latent.save_latent": {
+      "displayName": "Save Latent"
+    },
+    "dinkster.sampling.self_attention_guidance": {
+      "displayName": "Self-Attention Guidance"
+    },
+    "dinkster.sampling.perturbed_attention_guidance": {
+      "displayName": "Perturbed Attention Guidance"
+    },
+    "dinkster.sampling.skip_layer_guidance_di_t": {
+      "displayName": "Skip Layer Guidance DiT"
+    },
+    "dinkster.sampling.skip_layer_guidance_di_t_simple": {
+      "displayName": "Skip Layer Guidance DiT Simple"
+    },
+    "dinkster.sampling.k_sampler": {
+      "displayName": "K Sampler"
+    },
+    "dinkster.sampling.k_sampler_advanced": {
+      "displayName": "K Sampler (Advanced)"
+    },
+    "dinkster.sampling.prepare_sampling": {
+      "displayName": "Prepare Sampling"
+    },
+    "dinkster.sampling.sampler_custom": {
+      "displayName": "Sampler Custom"
+    },
+    "dinkster.sampling.sampler_custom_advanced": {
+      "displayName": "Sampler Custom Advanced"
+    },
+    "dinkster.sampling.align_your_steps_scheduler": {
+      "displayName": "Align Your Steps Scheduler"
+    },
+    "dinkster.sampling.gits_scheduler": {
+      "displayName": "GITS Scheduler"
+    },
+    "dinkster.sampling.optimal_steps_scheduler": {
+      "displayName": "Optimal Steps Scheduler"
+    },
+    "dinkster.sampling.cfg_guider": {
+      "displayName": "CFG Guider"
+    },
+    "dinkster.sampling.optional_cfg_guider": {
+      "displayName": "Optional CFG Guider"
+    },
+    "dinkster.sampling.basic_guider": {
+      "displayName": "Basic Guider"
+    },
+    "dinkster.sampling.dual_cfg_guider": {
+      "displayName": "Dual CFG Guider"
+    },
+    "dinkster.sampling.dual_model_guider": {
+      "displayName": "Dual Model CFG Guider"
+    },
+    "dinkster.sampling.cfg_override": {
+      "displayName": "CFG Override"
+    },
+    "dinkster.sampling.cfg_zero_star": {
+      "displayName": "CFG Zero Star"
+    },
+    "dinkster.sampling.cfg_norm": {
+      "displayName": "CFG Norm"
+    },
+    "dinkster.sampling.apg": {
+      "displayName": "Adaptive Projected Guidance"
+    },
+    "dinkster.sampling.tcfg": {
+      "displayName": "Tangential Damping CFG"
+    },
+    "dinkster.sampling.mahiro": {
+      "displayName": "Positive-Biased Guidance"
+    },
+    "dinkster.sampling.na_guidance": {
+      "displayName": "Normalized Attention Guidance"
+    },
+    "dinkster.sampling.renorm_cfg": {
+      "displayName": "Renorm CFG"
+    },
+    "dinkster.sampling.perp_neg_guider": {
+      "displayName": "Perp-Neg Guider"
+    },
+    "dinkster.sampling.video_linear_cfg_guidance": {
+      "displayName": "Video Linear CFG Guidance"
+    },
+    "dinkster.sampling.video_triangle_cfg_guidance": {
+      "displayName": "Video Triangle CFG Guidance"
+    },
+    "dinkster.sampling.epsilon_scaling": {
+      "displayName": "Epsilon Scaling"
+    },
+    "dinkster.sampling.temporal_score_rescaling": {
+      "displayName": "TSR - Temporal Score Rescaling"
+    },
+    "dinkster.sampling.fre_sca": {
+      "displayName": "FreSca"
+    },
+    "dinkster.sampling.random_noise": {
+      "displayName": "Random Noise"
+    },
+    "dinkster.sampling.disable_noise": {
+      "displayName": "Disable Noise"
+    },
+    "dinkster.sampling.add_noise": {
+      "displayName": "Add Noise"
+    },
+    "dinkster.sampling.split_sigmas": {
+      "displayName": "Split Sigmas"
+    },
+    "dinkster.sampling.split_sigmas_denoise": {
+      "displayName": "Split Sigmas Denoise"
+    },
+    "dinkster.sampling.flip_sigmas": {
+      "displayName": "Flip Sigmas"
+    },
+    "dinkster.sampling.set_first_sigma": {
+      "displayName": "Set First Sigma"
+    },
+    "dinkster.sampling.extend_intermediate_sigmas": {
+      "displayName": "Extend Intermediate Sigmas"
+    },
+    "dinkster.sampling.sampling_percent_to_sigma": {
+      "displayName": "Sampling Percent to Sigma"
+    },
+    "dinkster.sampling.manual_sigmas": {
+      "displayName": "Manual Sigmas"
+    },
+    "dinkster.sampling.basic_scheduler": {
+      "displayName": "Basic Scheduler"
+    },
+    "dinkster.sampling.karras_scheduler": {
+      "displayName": "Karras Scheduler"
+    },
+    "dinkster.sampling.exponential_scheduler": {
+      "displayName": "Exponential Scheduler"
+    },
+    "dinkster.sampling.polyexponential_scheduler": {
+      "displayName": "Polyexponential Scheduler"
+    },
+    "dinkster.sampling.laplace_scheduler": {
+      "displayName": "Laplace Scheduler"
+    },
+    "dinkster.sampling.vp_scheduler": {
+      "displayName": "VP Scheduler"
+    },
+    "dinkster.sampling.beta_sampling_scheduler": {
+      "displayName": "Beta Sampling Scheduler"
+    },
+    "dinkster.sampling.sd_turbo_scheduler": {
+      "displayName": "SD Turbo Scheduler"
+    },
+    "dinkster.sampling.k_sampler_select": {
+      "displayName": "K Sampler Select"
+    },
+    "dinkster.sampling.sampler_euler_ancestral": {
+      "displayName": "Sampler Euler Ancestral"
+    },
+    "dinkster.sampling.sampler_euler_ancestral_cfgpp": {
+      "displayName": "Sampler Euler Ancestral CFG++"
+    },
+    "dinkster.sampling.sampler_lms": {
+      "displayName": "Sampler LMS"
+    },
+    "dinkster.sampling.sampler_dpmpp_3_m_sde": {
+      "displayName": "Sampler DPMPP 3M SDE"
+    },
+    "dinkster.sampling.sampler_dpmpp_2_m_sde": {
+      "displayName": "Sampler DPMPP 2M SDE"
+    },
+    "dinkster.sampling.sampler_dpmpp_sde": {
+      "displayName": "Sampler DPMPP SDE"
+    },
+    "dinkster.sampling.sampler_dpmpp_2_s_ancestral": {
+      "displayName": "Sampler DPMPP 2S Ancestral"
+    },
+    "dinkster.sampling.sampler_dpm_adaptative": {
+      "displayName": "Sampler DPM Adaptative"
+    },
+    "dinkster.sampling.sampler_er_sde": {
+      "displayName": "Sampler ER SDE"
+    },
+    "dinkster.sampling.sampler_sa_solver": {
+      "displayName": "Sampler SA Solver"
+    },
+    "dinkster.sampling.sampler_seeds2": {
+      "displayName": "Sampler SEEDS2"
+    },
+    "dinkster.sampling.sampler_lcm_upscale": {
+      "displayName": "Sampler LCM Upscale"
+    },
+    "dinkster.sampling.sampler_lcm": {
+      "displayName": "Sampler LCM"
+    },
+    "dinkster.sampling.sampler_euler_cf_gpp": {
+      "displayName": "Sampler Euler CFG++"
+    }
+  },
+  "searchTerms": {
+    "dinkster.models.u_net_self_attention_multiply": [
+      "UNetSelfAttentionMultiply"
+    ],
+    "dinkster.models.u_net_cross_attention_multiply": [
+      "UNetCrossAttentionMultiply"
+    ],
+    "dinkster.models.clip_attention_multiply": [
+      "clip attention scale",
+      "text encoder attention",
+      "CLIPAttentionMultiply"
+    ],
+    "dinkster.models.u_net_temporal_attention_multiply": [
+      "UNetTemporalAttentionMultiply"
+    ],
+    "dinkster.models.easy_cache": [
+      "EasyCache"
+    ],
+    "dinkster.models.lazy_cache": [
+      "LazyCache"
+    ],
+    "dinkster.models.load_clip": [
+      "CLIPLoader",
+      "DualCLIPLoader",
+      "TripleCLIPLoader",
+      "QuadrupleCLIPLoader"
+    ],
+    "dinkster.models.model_merge_simple": [
+      "ModelMergeSimple"
+    ],
+    "dinkster.models.model_merge_subtract": [
+      "ModelMergeSubtract"
+    ],
+    "dinkster.models.model_merge_add": [
+      "ModelMergeAdd"
+    ],
+    "dinkster.models.clip_merge_simple": [
+      "CLIPMergeSimple"
+    ],
+    "dinkster.models.clip_merge_subtract": [
+      "CLIPMergeSubtract"
+    ],
+    "dinkster.models.clip_merge_add": [
+      "CLIPMergeAdd"
+    ],
+    "dinkster.models.model_merge_blocks_v2": [
+      "ModelMergeBlocks"
+    ],
+    "dinkster.models.model_sampling_discrete": [
+      "ModelSamplingDiscrete"
+    ],
+    "dinkster.models.model_sampling_continuous_edm": [
+      "ModelSamplingContinuousEDM"
+    ],
+    "dinkster.models.model_sampling_continuous_v": [
+      "ModelSamplingContinuousV"
+    ],
+    "dinkster.models.model_sampling_stable_cascade": [
+      "ModelSamplingStableCascade"
+    ],
+    "dinkster.models.model_sampling_sd3": [
+      "ModelSamplingSD3"
+    ],
+    "dinkster.models.model_sampling_aura_flow": [
+      "ModelSamplingAuraFlow"
+    ],
+    "dinkster.models.model_sampling_flux": [
+      "ModelSamplingFlux"
+    ],
+    "dinkster.models.model_noise_scale": [
+      "ModelNoiseScale"
+    ],
+    "dinkster.models.rescale_cfg": [
+      "RescaleCFG"
+    ],
+    "dinkster.models.model_compute_dtype": [
+      "model precision",
+      "change dtype",
+      "ModelComputeDtype"
+    ],
+    "dinkster.models.model_attention_backend": [
+      "comfy kitchen",
+      "attention",
+      "pytorch",
+      "kitchen attention",
+      "ModelAttentionBackend"
+    ],
+    "dinkster.models.hypernetwork_loader": [
+      "HypernetworkLoader"
+    ],
+    "dinkster.models.model_patch_loader": [
+      "ModelPatchLoader"
+    ],
+    "dinkster.models.multi_gpu_work_units": [
+      "MultiGPU_WorkUnits"
+    ],
+    "dinkster.models.select_model_device": [
+      "SelectModelDevice"
+    ],
+    "dinkster.models.select_clip_device": [
+      "SelectCLIPDevice"
+    ],
+    "dinkster.models.select_vae_device": [
+      "SelectVAEDevice"
+    ],
+    "dinkster.models.torch_compile_model": [
+      "TorchCompileModel"
+    ],
+    "dinkster.models.free_u": [
+      "FreeU"
+    ],
+    "dinkster.models.free_u_v2": [
+      "FreeU_V2"
+    ],
+    "dinkster.models.tome_patch_model": [
+      "TomePatchModel"
+    ],
+    "dinkster.models.hyper_tile": [
+      "HyperTile"
+    ],
+    "dinkster.models.patch_model_add_downscale": [
+      "PatchModelAddDownscale"
+    ],
+    "dinkster.models.scale_rope": [
+      "ScaleROPE"
+    ],
+    "dinkster.models.differential_diffusion": [
+      "inpaint gradient",
+      "variable denoise strength",
+      "DifferentialDiffusion"
+    ],
+    "dinkster.models.block_sparse_attention": [
+      "Block Sparse Attention",
+      "sol-attn",
+      "SLA",
+      "FastVideo",
+      "BlockSparseAttention"
+    ],
+    "dinkster.models.set_hook_keyframes": [
+      "SetHookKeyframes"
+    ],
+    "dinkster.models.create_hook_keyframe": [
+      "hook scheduling",
+      "strength animation",
+      "timed hook",
+      "CreateHookKeyframe"
+    ],
+    "dinkster.models.create_hook_keyframes_interpolated": [
+      "ease hook strength",
+      "smooth hook transition",
+      "interpolate keyframes",
+      "CreateHookKeyframesInterpolated"
+    ],
+    "dinkster.models.create_hook_keyframes_from_floats": [
+      "batch keyframes",
+      "strength list to keyframes",
+      "CreateHookKeyframesFromFloats"
+    ],
+    "dinkster.models.combine_hooks": [
+      "merge hooks"
+    ],
+    "dinkster.models.latent_upscale_model_loader": [
+      "LatentUpscaleModelLoader"
+    ],
+    "dinkster.models.create_hook_model_as_lora": [
+      "CreateHookModelAsLora"
+    ],
+    "dinkster.models.create_hook_model_as_lora_model_only": [
+      "CreateHookModelAsLoraModelOnly"
+    ],
+    "dinkster.models.create_hook_lora": [
+      "CreateHookLora"
+    ],
+    "dinkster.models.create_hook_lora_model_only": [
+      "CreateHookLoraModelOnly"
+    ],
+    "dinkster.models.context_windows_manual": [
+      "ContextWindowsManual"
+    ],
+    "dinkster.models.conditioning_branches_set_properties": [
+      "ConditioningSetProperties",
+      "PairConditioningSetProperties"
+    ],
+    "dinkster.models.conditioning_branches_set_properties_and_combine": [
+      "ConditioningSetPropertiesAndCombine",
+      "PairConditioningSetPropertiesAndCombine"
+    ],
+    "dinkster.models.conditioning_branches_set_default_combine": [
+      "ConditioningSetDefaultCombine",
+      "PairConditioningSetDefaultCombine"
+    ],
+    "dinkster.models.pair_conditioning_combine": [
+      "PairConditioningCombine"
+    ],
+    "dinkster.models.set_clip_hooks": [
+      "SetClipHooks"
+    ],
+    "dinkster.models.conditioning_timesteps_range": [
+      "ConditioningTimestepsRange"
+    ],
+    "dinkster.models.vae_loader": [
+      "VAELoader"
+    ],
+    "dinkster.models.checkpoint_loader_simple": [
+      "load model",
+      "checkpoint",
+      "model loader",
+      "load checkpoint",
+      "ckpt",
+      "model",
+      "CheckpointLoaderSimple"
+    ],
+    "dinkster.models.control_net_loader": [
+      "controlnet",
+      "control net",
+      "cn",
+      "load controlnet",
+      "controlnet loader",
+      "ControlNetLoader"
+    ],
+    "dinkster.models.diff_control_net_loader": [
+      "DiffControlNetLoader"
+    ],
+    "dinkster.models.unet_loader": [
+      "UNETLoader"
+    ],
+    "dinkster.models.clip_vision_loader": [
+      "CLIPVisionLoader"
+    ],
+    "dinkster.models.style_model_loader": [
+      "StyleModelLoader"
+    ],
+    "dinkster.models.lora_loader": [
+      "lora",
+      "load lora",
+      "apply lora",
+      "lora loader",
+      "lora model",
+      "LoraLoader"
+    ],
+    "dinkster.models.lora_loader_model_only": [
+      "lora",
+      "load lora",
+      "apply lora",
+      "lora loader",
+      "lora model",
+      "LoraLoaderModelOnly"
+    ],
+    "dinkster.models.load_lora_model": [
+      "lora",
+      "load lora",
+      "apply lora",
+      "lora model",
+      "lora stack",
+      "LoadLoraModel"
+    ],
+    "dinkster.models.load_lora_text_encoder": [
+      "lora",
+      "load lora",
+      "apply lora",
+      "clip lora",
+      "lora stack",
+      "LoadLoraTextEncoder"
+    ],
+    "dinkster.models.lora_loader_bypass": [
+      "LoraLoaderBypass"
+    ],
+    "dinkster.models.lora_loader_bypass_model_only": [
+      "LoraLoaderBypassModelOnly"
+    ],
+    "dinkster.models.clip_save": [
+      "CLIPSave"
+    ],
+    "dinkster.models.vae_save": [
+      "VAESave"
+    ],
+    "dinkster.models.lora_save": [
+      "export lora",
+      "LoraSave"
+    ],
+    "dinkster.models.checkpoint_save": [
+      "save model",
+      "export checkpoint",
+      "merge save",
+      "CheckpointSave"
+    ],
+    "dinkster.models.model_save": [
+      "export model",
+      "checkpoint save",
+      "ModelSave"
+    ],
+    "dinkster.conditioning.audio_encoder_loader": [
+      "AudioEncoderLoader"
+    ],
+    "dinkster.conditioning.audio_encoder_encode": [
+      "AudioEncoderEncode"
+    ],
+    "dinkster.conditioning.clip_text_encode": [
+      "text",
+      "prompt",
+      "text prompt",
+      "positive prompt",
+      "negative prompt",
+      "encode text",
+      "text encoder",
+      "encode prompt",
+      "CLIPTextEncode"
+    ],
+    "dinkster.conditioning.clip_set_last_layer": [
+      "CLIPSetLastLayer"
+    ],
+    "dinkster.conditioning.clip_vision_encode": [
+      "CLIPVisionEncode"
+    ],
+    "dinkster.conditioning.style_model_apply": [
+      "style transfer",
+      "StyleModelApply"
+    ],
+    "dinkster.conditioning.clip_text_encode_controlnet": [
+      "CLIPTextEncodeControlnet"
+    ],
+    "dinkster.conditioning.t5_tokenizer_options": [
+      "T5TokenizerOptions"
+    ],
+    "dinkster.conditioning.conditioning_average": [
+      "ConditioningAverage"
+    ],
+    "dinkster.conditioning.conditioning_combine": [
+      "ConditioningCombine"
+    ],
+    "dinkster.conditioning.conditioning_concat": [
+      "ConditioningConcat"
+    ],
+    "dinkster.conditioning.conditioning_multiply": [
+      "ConditioningMultiply"
+    ],
+    "dinkster.conditioning.conditioning_set_area": [
+      "ConditioningSetArea"
+    ],
+    "dinkster.conditioning.conditioning_set_area_percentage": [
+      "ConditioningSetAreaPercentage"
+    ],
+    "dinkster.conditioning.conditioning_set_area_percentage_video": [
+      "ConditioningSetAreaPercentageVideo"
+    ],
+    "dinkster.conditioning.conditioning_set_area_strength": [
+      "ConditioningSetAreaStrength"
+    ],
+    "dinkster.conditioning.conditioning_set_mask": [
+      "ConditioningSetMask"
+    ],
+    "dinkster.conditioning.conditioning_zero_out": [
+      "ConditioningZeroOut"
+    ],
+    "dinkster.conditioning.conditioning_set_timestep_range": [
+      "ConditioningSetTimestepRange"
+    ],
+    "dinkster.conditioning.pi_d_conditioning": [
+      "PiDConditioning"
+    ],
+    "dinkster.conditioning.reference_latent": [
+      "ReferenceLatent"
+    ],
+    "dinkster.conditioning.reference_multi_latent": [
+      "ReferenceMultiLatent"
+    ],
+    "dinkster.conditioning.inpaint_model_conditioning": [
+      "InpaintModelConditioning"
+    ],
+    "dinkster.conditioning.control_net_apply_advanced": [
+      "controlnet",
+      "apply controlnet",
+      "use controlnet",
+      "control net",
+      "ControlNetApplyAdvanced"
+    ],
+    "dinkster.conditioning.set_union_control_net_type": [
+      "set controlnet type",
+      "union controlnet type",
+      "SetUnionControlNetType"
+    ],
+    "dinkster.conditioning.control_net_inpainting_ali_mama_apply": [
+      "masked controlnet",
+      "ControlNetInpaintingAliMamaApply"
+    ],
+    "dinkster.conditioning.conditioning_loader": [
+      "ConditioningLoader"
+    ],
+    "dinkster.conditioning.save_conditioning": [
+      "save conditioning",
+      "export conditioning",
+      "cache text encoder output",
+      "SaveConditioning"
+    ],
+    "dinkster.latent.empty_latent_image": [
+      "EmptyLatentImage"
+    ],
+    "dinkster.latent.repeat_latent_batch": [
+      "RepeatLatentBatch"
+    ],
+    "dinkster.latent.set_latent_noise_mask": [
+      "SetLatentNoiseMask"
+    ],
+    "dinkster.latent.latent_composite": [
+      "LatentComposite"
+    ],
+    "dinkster.latent.latent_crop": [
+      "LatentCrop"
+    ],
+    "dinkster.latent.latent_multiply": [
+      "LatentMultiply"
+    ],
+    "dinkster.latent.latent_concat": [
+      "LatentConcat"
+    ],
+    "dinkster.latent.latent_cut": [
+      "LatentCut"
+    ],
+    "dinkster.latent.latent_cut_to_batch": [
+      "LatentCutToBatch"
+    ],
+    "dinkster.latent.latent_batch_seed_behavior": [
+      "LatentBatchSeedBehavior"
+    ],
+    "dinkster.latent.latent_apply_operation": [
+      "LatentApplyOperation"
+    ],
+    "dinkster.latent.latent_apply_operation_cfg": [
+      "LatentApplyOperationCFG"
+    ],
+    "dinkster.latent.latent_operation_blend": [
+      "LatentOperationBlend"
+    ],
+    "dinkster.latent.latent_operation_tonemap_reinhard": [
+      "LatentOperationTonemapReinhard"
+    ],
+    "dinkster.latent.latent_operation_sharpen": [
+      "LatentOperationSharpen"
+    ],
+    "dinkster.latent.replace_video_latent_frames": [
+      "ReplaceVideoLatentFrames"
+    ],
+    "dinkster.latent.vae_decode": [
+      "decode",
+      "decode latent",
+      "latent to image",
+      "render latent",
+      "VAEDecode"
+    ],
+    "dinkster.latent.vae_encode": [
+      "encode",
+      "encode image",
+      "image to latent",
+      "VAEEncode"
+    ],
+    "dinkster.latent.vae_encode_for_inpaint": [
+      "VAEEncodeForInpaint"
+    ],
+    "dinkster.latent.get_latent_size": [
+      "dimensions",
+      "resolution",
+      "latent info",
+      "video latent size",
+      "GetLatentSize"
+    ],
+    "dinkster.latent.trim_video_latent": [
+      "TrimVideoLatent"
+    ],
+    "dinkster.latent.normalize_video_latent_start": [
+      "NormalizeVideoLatentStart"
+    ],
+    "dinkster.latent.batch_latents": [
+      "BatchLatentsNode"
+    ],
+    "dinkster.latent.rebatch_images": [
+      "RebatchImages"
+    ],
+    "dinkster.latent.rebatch_latents": [
+      "RebatchLatents"
+    ],
+    "dinkster.latent.empty_latent_audio": [
+      "EmptyLatentAudio"
+    ],
+    "dinkster.latent.vae_encode_audio": [
+      "audio to latent",
+      "VAEEncodeAudio"
+    ],
+    "dinkster.latent.vae_decode_audio": [
+      "latent to audio",
+      "VAEDecodeAudio"
+    ],
+    "dinkster.latent.vae_decode_audio_tiled": [
+      "latent to audio",
+      "VAEDecodeAudioTiled"
+    ],
+    "dinkster.latent.get_audio_latent_size": [
+      "dimensions",
+      "audio latent info",
+      "audio latent length",
+      "GetAudioLatentSize"
+    ],
+    "dinkster.latent.load_latent": [
+      "import latent",
+      "open latent",
+      "LoadLatent"
+    ],
+    "dinkster.latent.save_latent": [
+      "export latent",
+      "SaveLatent"
+    ],
+    "dinkster.sampling.self_attention_guidance": [
+      "SelfAttentionGuidance"
+    ],
+    "dinkster.sampling.perturbed_attention_guidance": [
+      "PerturbedAttentionGuidance"
+    ],
+    "dinkster.sampling.skip_layer_guidance_di_t": [
+      "SkipLayerGuidanceDiT"
+    ],
+    "dinkster.sampling.skip_layer_guidance_di_t_simple": [
+      "SkipLayerGuidanceDiTSimple"
+    ],
+    "dinkster.sampling.k_sampler": [
+      "sampler",
+      "sample",
+      "generate",
+      "denoise",
+      "diffuse",
+      "txt2img",
+      "img2img",
+      "KSampler"
+    ],
+    "dinkster.sampling.k_sampler_advanced": [
+      "KSamplerAdvanced"
+    ],
+    "dinkster.sampling.sampler_custom": [
+      "SamplerCustom"
+    ],
+    "dinkster.sampling.sampler_custom_advanced": [
+      "SamplerCustomAdvanced"
+    ],
+    "dinkster.sampling.align_your_steps_scheduler": [
+      "AYS scheduler",
+      "AlignYourStepsScheduler"
+    ],
+    "dinkster.sampling.gits_scheduler": [
+      "GITSScheduler"
+    ],
+    "dinkster.sampling.optimal_steps_scheduler": [
+      "OptimalStepsScheduler"
+    ],
+    "dinkster.sampling.cfg_guider": [
+      "CFGGuider"
+    ],
+    "dinkster.sampling.basic_guider": [
+      "BasicGuider"
+    ],
+    "dinkster.sampling.dual_cfg_guider": [
+      "dual prompt guidance",
+      "DualCFGGuider"
+    ],
+    "dinkster.sampling.dual_model_guider": [
+      "DualModelGuider"
+    ],
+    "dinkster.sampling.cfg_override": [
+      "CFGOverride"
+    ],
+    "dinkster.sampling.cfg_zero_star": [
+      "CFGZeroStar"
+    ],
+    "dinkster.sampling.cfg_norm": [
+      "CFGNorm"
+    ],
+    "dinkster.sampling.apg": [
+      "APG"
+    ],
+    "dinkster.sampling.tcfg": [
+      "TCFG"
+    ],
+    "dinkster.sampling.mahiro": [
+      "mahiro",
+      "mahiro cfg",
+      "similarity-adaptive guidance",
+      "positive-biased cfg",
+      "Mahiro"
+    ],
+    "dinkster.sampling.na_guidance": [
+      "NAGuidance"
+    ],
+    "dinkster.sampling.renorm_cfg": [
+      "RenormCFG"
+    ],
+    "dinkster.sampling.perp_neg_guider": [
+      "PerpNegGuider"
+    ],
+    "dinkster.sampling.video_linear_cfg_guidance": [
+      "VideoLinearCFGGuidance"
+    ],
+    "dinkster.sampling.video_triangle_cfg_guidance": [
+      "VideoTriangleCFGGuidance"
+    ],
+    "dinkster.sampling.epsilon_scaling": [
+      "Epsilon Scaling"
+    ],
+    "dinkster.sampling.temporal_score_rescaling": [
+      "TemporalScoreRescaling"
+    ],
+    "dinkster.sampling.fre_sca": [
+      "frequency guidance",
+      "FreSca"
+    ],
+    "dinkster.sampling.random_noise": [
+      "RandomNoise"
+    ],
+    "dinkster.sampling.disable_noise": [
+      "zero noise",
+      "DisableNoise"
+    ],
+    "dinkster.sampling.add_noise": [
+      "AddNoise"
+    ],
+    "dinkster.sampling.split_sigmas": [
+      "SplitSigmas"
+    ],
+    "dinkster.sampling.split_sigmas_denoise": [
+      "SplitSigmasDenoise"
+    ],
+    "dinkster.sampling.flip_sigmas": [
+      "FlipSigmas"
+    ],
+    "dinkster.sampling.set_first_sigma": [
+      "SetFirstSigma"
+    ],
+    "dinkster.sampling.extend_intermediate_sigmas": [
+      "interpolate sigmas",
+      "ExtendIntermediateSigmas"
+    ],
+    "dinkster.sampling.sampling_percent_to_sigma": [
+      "SamplingPercentToSigma"
+    ],
+    "dinkster.sampling.manual_sigmas": [
+      "custom noise schedule",
+      "define sigmas",
+      "ManualSigmas"
+    ],
+    "dinkster.sampling.basic_scheduler": [
+      "BasicScheduler"
+    ],
+    "dinkster.sampling.karras_scheduler": [
+      "KarrasScheduler"
+    ],
+    "dinkster.sampling.exponential_scheduler": [
+      "ExponentialScheduler"
+    ],
+    "dinkster.sampling.polyexponential_scheduler": [
+      "PolyexponentialScheduler"
+    ],
+    "dinkster.sampling.laplace_scheduler": [
+      "LaplaceScheduler"
+    ],
+    "dinkster.sampling.vp_scheduler": [
+      "VPScheduler"
+    ],
+    "dinkster.sampling.beta_sampling_scheduler": [
+      "BetaSamplingScheduler"
+    ],
+    "dinkster.sampling.sd_turbo_scheduler": [
+      "SDTurboScheduler"
+    ],
+    "dinkster.sampling.k_sampler_select": [
+      "KSamplerSelect"
+    ],
+    "dinkster.sampling.sampler_euler_ancestral": [
+      "SamplerEulerAncestral"
+    ],
+    "dinkster.sampling.sampler_euler_ancestral_cfgpp": [
+      "SamplerEulerAncestralCFGPP"
+    ],
+    "dinkster.sampling.sampler_lms": [
+      "SamplerLMS"
+    ],
+    "dinkster.sampling.sampler_dpmpp_3_m_sde": [
+      "SamplerDPMPP_3M_SDE"
+    ],
+    "dinkster.sampling.sampler_dpmpp_2_m_sde": [
+      "SamplerDPMPP_2M_SDE"
+    ],
+    "dinkster.sampling.sampler_dpmpp_sde": [
+      "SamplerDPMPP_SDE"
+    ],
+    "dinkster.sampling.sampler_dpmpp_2_s_ancestral": [
+      "SamplerDPMPP_2S_Ancestral"
+    ],
+    "dinkster.sampling.sampler_dpm_adaptative": [
+      "SamplerDPMAdaptative"
+    ],
+    "dinkster.sampling.sampler_er_sde": [
+      "SamplerER_SDE"
+    ],
+    "dinkster.sampling.sampler_sa_solver": [
+      "sde",
+      "SamplerSASolver"
+    ],
+    "dinkster.sampling.sampler_seeds2": [
+      "sde",
+      "exp heun",
+      "SamplerSEEDS2"
+    ],
+    "dinkster.sampling.sampler_lcm_upscale": [
+      "SamplerLCMUpscale"
+    ],
+    "dinkster.sampling.sampler_lcm": [
+      "SamplerLCM"
+    ],
+    "dinkster.sampling.sampler_euler_cf_gpp": [
+      "SamplerEulerCFGpp"
+    ]
+  }
+}

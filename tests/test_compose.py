@@ -148,8 +148,8 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
         )
         composition = await compose_serving(
             [
-                replace(default_pack_spec("dinkster-text"), in_process=True),
-                default_pack_spec("dinkster-models"),
+                replace(default_pack_spec("dinkster-utilities"), in_process=True),
+                default_pack_spec("dinkster-core"),
                 manifest,
             ],
             include_default_packs=False,
@@ -163,7 +163,7 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
         published_packs = {
             pack_id: info
             for pack_id, info in composition.packs.items()
-            if pack_id in {"isopack", "dinkster-text"}
+            if pack_id in {"isopack", "dinkster-utilities"}
         }
         app = create_app(
             composition.make_engine,
@@ -194,7 +194,7 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
                 "source": f"local:{Path(manifest).parent.resolve()}",
             }
             assert data["nodes"]["iso.chatty"]["pack"] == "isopack"
-            assert data["nodes"]["dinkster.text.string_concatenate"]["pack"] == "dinkster-text"
+            assert data["nodes"]["dinkster.text.string_concatenate"]["pack"] == "dinkster-utilities"
             blob_size = next(
                 item
                 for item in data["nodes"]["iso.blob_out"]["body"]
@@ -282,7 +282,7 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
 
     claims = tuple(node.schema().node_type for node in NODES)
     manifest = TESTS_DIR.parent / "packages/dinkster-nodes-utilities/dinkster-pack.toml"
-    assert load_manifest(manifest).namespaces == ("dinkster.utilities",)
+    assert set(load_manifest(manifest).namespaces) == {"dinkster.utilities", "dinkster.text"}
     other_manifest = tmp_path / "dinkster-pack.toml"
     other_manifest.write_text(
         '[pack]\nname = "other-owner"\npublisher = "dinkster"\n'
@@ -309,14 +309,6 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                 await composer.reload_pack("dinkster-utilities")
             assert set(composer.composition.schemas) == set(claims)
             assert not composer.composition.lazy_choices
-            await composer.add_pack(
-                PackSpec(
-                    manifest=TESTS_DIR.parent / "packages/dinkster-nodes-text/dinkster-pack.toml",
-                    in_process=in_process,
-                    trust_reserved=True,
-                )
-            )
-            combined_claims = set(composer.composition.schemas)
             engine = composer.composition.make_engine(lambda _event: None)
             graph = Graph(
                 nodes={
@@ -396,7 +388,7 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                 CompositionError, match="declared by both 'dinkster-utilities' and 'other-owner'"
             ):
                 await composer.add_pack(PackSpec(manifest=other_manifest, trust_reserved=True))
-            assert set(composer.composition.schemas) == combined_claims
+            assert set(composer.composition.schemas) == set(claims)
         finally:
             await composer.close()
 
@@ -440,7 +432,7 @@ def test_composed_job_scratch_stays_live_between_nodes_until_run_settles(
         composer = ServingComposer(pack_scratch_root=scratch, native_policy=Policy())
         tasks: list[asyncio.Task[object]] = []
         try:
-            await composer.add_pack(default_pack_spec("dinkster-text"))
+            await composer.add_pack(default_pack_spec("dinkster-utilities"))
             engine = composer.composition.make_engine(lambda event: None)
             with pytest.raises(AssetError, match="ownership state is unavailable"):
                 with claim_inactive_produced_job(scratch, "unknown job"):
@@ -527,15 +519,15 @@ def test_installed_pack_digest_matches_bundled_artifact(tmp_path: Path) -> None:
 
     from dinkster import compose
 
-    source = Path(__file__).parent.parent / "packages/dinkster-nodes-image"
+    source = Path(__file__).parent.parent / "packages/dinkster-nodes-media"
     output = tmp_path / "wheel"
     build_pack_archive(source, output)
     archive = next(output.glob("*.whl"))
     unpack_artifact(archive, tmp_path, artifact_digest(archive.read_bytes()))
-    bundled = tmp_path / "dinkster_image"
+    bundled = tmp_path / "dinkster_media"
 
     source_digest = compose._installed_pack_digest(
-        source / "dinkster-pack.toml", source / "src/dinkster_image"
+        source / "dinkster-pack.toml", source / "src/dinkster_media"
     )
     bundled_digest = compose._installed_pack_digest(bundled / "dinkster-pack.toml", None)
 
@@ -568,7 +560,7 @@ def test_lazy_image_pack_resolves_assets_after_host_registration(
     async def scenario() -> None:
         composer = ServingComposer()
         try:
-            image = replace(default_pack_spec("dinkster-image"), require_catalog=True)
+            image = replace(default_pack_spec("dinkster-media"), require_catalog=True)
             assert prepare_catalog(image.manifest, environment=os.environ).ok
             await composer.add_pack(image)
 
@@ -610,7 +602,7 @@ def test_models_pack_preserves_host_bound_assets(
         table.scan("models")
     ref = table.bind_name("weights.bin", "model/checkpoint")
     assert isinstance(ref, AssetRef if verified else LocalAssetRef)
-    manifest = TESTS_DIR.parent / "packages/dinkster-nodes-models/dinkster-pack.toml"
+    manifest = TESTS_DIR.parent / "packages/dinkster-nodes-core/dinkster-pack.toml"
     env = {
         **WORKER_ENV,
         "DINKSTER_MOUNTS_SNAPSHOT": str(snapshot),
@@ -629,7 +621,7 @@ def test_models_pack_preserves_host_bound_assets(
             assert registry.spec(ASSET_TYPE) is asset_type
             assert set(composer.composition.lazy_choices) == {"devices.gpu", "devices.vae"}
             if not in_process:
-                await composer.reload_pack("dinkster-models")
+                await composer.reload_pack("dinkster-core")
                 assert set(composer.composition.lazy_choices) == {"devices.gpu", "devices.vae"}
                 assert registry.spec(ASSET_TYPE) is asset_type
             for _ in range(2):
@@ -659,11 +651,7 @@ def test_subprocess_official_pack_values_through_jobs(
         vault = AssetVault(tmp_path / "vault")
         specs = tuple(
             replace(default_pack_spec(pack), in_process=False, python=sys.executable)
-            for pack in (
-                "dinkster-utilities",
-                "dinkster-video",
-                "dinkster-image",
-            )
+            for pack in ("dinkster-utilities", "dinkster-media")
         )
         composition = await compose_serving(
             specs,
@@ -731,9 +719,14 @@ def test_subprocess_official_pack_values_through_jobs(
                                 "load_as": "images",
                             },
                         ),
-                        "info": GraphNode(
-                            "dinkster.image.info", {"image": Link("frames", "images")}
+                        "list": GraphNode(
+                            "dinkster.utilities.make_list", {"items.0": Link("frames", "images")}
                         ),
+                        "select": GraphNode(
+                            "dinkster.utilities.list_element",
+                            {"list": Link("list", "list"), "index": 0},
+                        ),
+                        "info": GraphNode("dinkster.image.info", {"image": Link("select", "item")}),
                     }
                     expected = {"width": 32, "height": 16, "count": 2}
                 response = await client.post(

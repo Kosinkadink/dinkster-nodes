@@ -57,11 +57,18 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
         )
 
     pack("image", "1.0")
+    pack("vision", "1.0")
     pack("effect", "1.0", 'video = ">=1"')
     pack("other", "1.0", 'image = ">=1"')
     pack("broken", "1.0", 'missing = ">=1"')
     video("1.0")
     base = snapshot()
+    vision = tmp_path / "packages/dinkster-nodes-vision/src/vision/sam3"
+    vision.mkdir(parents=True)
+    (vision / "nodes.py").write_text("VALUE = 1")
+    current = snapshot()
+    assert publication_selection(tmp_path, base) == ("vision",)
+    base = current
     video("1.1")
     snapshot()
     assert publication_selection(tmp_path, base) == ("video",)

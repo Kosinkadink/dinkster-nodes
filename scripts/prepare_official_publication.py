@@ -59,8 +59,8 @@ def prepare_inputs(
                     "packs"
                 ]
             selected = set(defaults) | {"dinkster-pack-helpers"}
-            if len(defaults) != 36 or not selected <= set(packs):
-                raise ValueError("snapshot requires all 36 engine defaults and the helper library")
+            if not defaults or not selected <= set(packs):
+                raise ValueError("snapshot requires all engine defaults and the helper library")
             packs = sorted(selected)
         selections = engine.get("dependencies")
         if not isinstance(selections, dict) or not selections:

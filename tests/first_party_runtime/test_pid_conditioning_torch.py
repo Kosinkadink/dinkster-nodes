@@ -20,8 +20,8 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_latent,
 )
-from dinkster_conditioning import NODES
-from dinkster_conditioning.pid_conditioning import PiDConditioning
+from dinkster_core.conditioning import NODES
+from dinkster_core.conditioning.pid_conditioning import PiDConditioning
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_inference.latent_formats import SD3, SDXL, Flux, Flux2, Wan21
 
@@ -168,13 +168,9 @@ def test_pid_conditioning_executes_twice_through_production_host(
                 'types = "pid_conditioning_fixture:register_inference_types"\n',
                 encoding="ascii",
             )
-            for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-            ):
-                await composer.add_pack(
-                    _installed_pack_spec(identity, module, in_process=in_process)
-                )
+            await composer.add_pack(
+                _installed_pack_spec("dinkster-core", "dinkster_core", in_process=in_process)
+            )
             await composer.add_pack(PackSpec(fixture_manifest, in_process=in_process))
             graph = Graph(
                 nodes={

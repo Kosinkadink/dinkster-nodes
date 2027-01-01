@@ -20,7 +20,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     initialize_inference_process,
 )
-from dinkster_sampling.cfg_guiders import (
+from dinkster_core.sampling.cfg_guiders import (
     CFGOverride,
     DualCFGGuider,
     DualModelGuider,

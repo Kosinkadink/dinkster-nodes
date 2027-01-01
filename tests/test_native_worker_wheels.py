@@ -11,17 +11,20 @@ from packaging.requirements import Requirement
 from scripts.build_native_worker import build, managed_source
 
 
-def test_installed_packs_charge_shared_native_pages_once(tmp_path: Path) -> None:
+def _install_pack(source: Path, installed: Path) -> None:
     from dinkster_workers import load_manifest
     from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
 
+    wheel = installed.parent / wheel_filename(load_manifest(source / "dinkster-pack.toml"))
+    build_pack_archive(source, wheel)
+    with ZipFile(wheel) as archive:
+        archive.extractall(installed)
+
+
+def test_installed_packs_charge_shared_native_pages_once(tmp_path: Path) -> None:
     installed = tmp_path / "installed"
-    for name in ("conditioning", "sampling", "llm", "minimax"):
-        source = Path("packages") / f"dinkster-nodes-{name}"
-        wheel = tmp_path / wheel_filename(load_manifest(source / "dinkster-pack.toml"))
-        build_pack_archive(source, wheel)
-        with ZipFile(wheel) as archive:
-            archive.extractall(installed)
+    for name in ("core", "model-families"):
+        _install_pack(Path("packages") / f"dinkster-nodes-{name}", installed)
 
     # Import the installed entries before the legacy alias in a clean worker.
     subprocess.run(
@@ -43,9 +46,10 @@ root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
 governor = MemoryGovernor()
 owners = []
-for name in ('conditioning', 'sampling', 'llm', 'minimax'):
+for name in ('core', 'model_families'):
     module = 'dinkster_' + name
     manifest = load_manifest(root / module / 'dinkster-pack.toml')
+    assert manifest.reservations_entry
     pool = Context().run(load_consumers, manifest)['native-pools']
     assert Path(sys.modules[module].__file__).is_relative_to(root)
     governor.register_shedder(pool, name=name)
@@ -78,8 +82,8 @@ class Backend:
         return size
 
 newer, older = Backend(3), Backend(1)
-owners[2].track(newer)
-owners[3].track(older)
+owners[0].track(newer)
+owners[1].track(older)
 pressure = PressureSignal('vram:cuda:0', 17)
 with owners[0].use_devices(1):
     assert registry.trim('vram:cuda:0', 17) == 0
@@ -102,19 +106,18 @@ assert governor.footprint('ram') == governor.footprint('vram:cuda:0') == 0
 
 def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
     from dinkster_workers import load_manifest
-    from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
 
     source = tmp_path / "managed"
     managed_source(source)
     manifest = load_manifest(source / "dinkster-pack.toml")
+    assert manifest.name == "dinkster-model-families"
+    assert any(d.pack == "dinkster-core" and d.accepts("0.0.1") for d in manifest.dependencies)
     assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.6"} <= set(
         manifest.requires_for("cuda")
     )
-    wheel = tmp_path / wheel_filename(manifest)
-    build_pack_archive(source, wheel)
     installed = tmp_path / "installed"
-    with ZipFile(wheel) as archive:
-        archive.extractall(installed)
+    _install_pack(Path("packages/dinkster-nodes-core"), installed)
+    _install_pack(source, installed)
     subprocess.run(
         [
             sys.executable,
@@ -127,7 +130,7 @@ from pathlib import Path
 from dinkster_workers import load_manifest
 from dinkster_workers.doctor import prepare_catalog
 sys.path.insert(0, sys.argv[1])
-path = Path(sys.argv[1]) / 'dinkster_minimax/dinkster-pack.toml'
+path = Path(sys.argv[1]) / 'dinkster_model_families/dinkster-pack.toml'
 report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
 assert report.ok, report.to_json()
 manifest = load_manifest(path)
@@ -135,13 +138,14 @@ module, attr = manifest.nodes_entry.split(':')
 classes = getattr(import_module(module), attr)
 english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
 assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
-from dinkster_minimax import NODES, LoadNativeMiniMaxH3, MiniMaxH3ImageToVideo
-from dinkster_minimax import DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio
-from dinkster_minimax import MiniMaxH3Continue, MiniMaxH3Join
-assert set(NODES) < set(classes)
-assert {MiniMaxH3Continue, MiniMaxH3Join} <= set(NODES)
-assert set(classes).isdisjoint({LoadNativeMiniMaxH3, DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio})
-inputs = MiniMaxH3ImageToVideo.schema().inputs
+from dinkster_core.models.model_selections import native_loaders
+from dinkster_model_families import NODES, minimax
+assert classes == (*NODES, minimax.ApplyMiniMaxH3ControlLatent)
+assert minimax.native.load_h3 in native_loaders
+assert {minimax.MiniMaxH3Continue, minimax.MiniMaxH3Join} <= set(NODES)
+assert set(NODES).isdisjoint(minimax.NATIVE_ONLY)
+assert 'dinkster_runtime' not in sys.modules
+inputs = minimax.MiniMaxH3ImageToVideo.schema().inputs
 vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
 assert vaes == {'vae': True}
 assert not any(i.id == 'native_vae' for cls in classes for i in cls.schema().inputs)
@@ -153,17 +157,16 @@ assert not any(i.id == 'native_vae' for cls in classes for i in cls.schema().inp
 
 
 def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
-    import dinkster_llm
-    import dinkster_minimax
-    from dinkster_llm.qwen3 import LoadQwen3
+    from dinkster_model_families import NODES, minimax
+    from dinkster_model_families.llm.qwen3 import LoadQwen3
+    from dinkster_model_families.minimax.minimax_h3_latent import MiniMaxH3ImageToVideo
+    from dinkster_model_families.minimax.native import LoadNativeMiniMaxH3
 
-    assert LoadQwen3 not in dinkster_llm.NODES
-    assert dinkster_minimax.LoadNativeMiniMaxH3 not in dinkster_minimax.NODES
-    standard = dinkster_minimax.MiniMaxH3ImageToVideo.schema()
+    assert LoadQwen3 not in NODES
+    assert LoadNativeMiniMaxH3 not in NODES
+    standard = MiniMaxH3ImageToVideo.schema()
     assert [i.id for i in standard.inputs if i.id.endswith("vae") and i.required] == ["vae"]
-    assert not any(
-        i.id == "native_vae" for cls in dinkster_minimax.NODES for i in cls.schema().inputs
-    )
+    assert not any(i.id == "native_vae" for cls in minimax.NODES for i in cls.schema().inputs)
     build(tmp_path)
     installed = tmp_path / "installed"
     dependencies = set()
@@ -193,21 +196,31 @@ from dinkster_workers.doctor import prepare_catalog
 from dinkster_workers.pack_wheel import installed_pack_manifests
 
 sys.path.insert(0, sys.argv[1])
-nodes = set()
+nodes = {}
 for _, path in installed_pack_manifests(Path(sys.argv[1])):
     report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
     assert report.ok, report.to_json()
     manifest = load_manifest(path)
+    assert manifest.consumers_entry and manifest.reservations_entry
     module, attr = manifest.nodes_entry.split(':')
     classes = getattr(import_module(module), attr)
     english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
     assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
-    nodes.update(cls.__name__ for cls in classes)
-assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
-assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
-assert {'MiniMaxH3Continue', 'MiniMaxH3Join'} <= nodes
-assert 'MiniMaxMusic3TextEncode' not in nodes
-from dinkster_sampling import KSampler
+    nodes[manifest.name] = {cls.__name__ for cls in classes}
+assert not {'torch', 'dinkster_inference', 'dinkster_runtime'} & sys.modules.keys()
+assert nodes == {
+    'dinkster-core': {
+        'ExecutionPreferences', 'LoraLoaderModelOnly', 'ModelAttentionBackend',
+        'MultiGPUWorkUnits', 'CLIPTextEncode', 'KSampler',
+    },
+    'dinkster-model-families': {
+        'ApplyMiniMaxH3ControlLatent', 'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video',
+        'LoadNativeMiniMaxH3', 'EmptyMiniMaxH3LatentAV', 'MiniMaxH3ContextWindows',
+        'MiniMaxH3Continue', 'MiniMaxH3Join', 'MiniMaxH3ImageToVideo', 'MiniMaxH3AddGuide',
+        'MiniMaxH3ReferenceToVideo',
+    },
+}
+from dinkster_core.sampling import KSampler
 widgets = {i.id: i.widget for i in KSampler.schema().inputs}
 assert [o.value for o in widgets['scheduler'].options] == ['simple']
 samplers = {o.value for o in widgets['sampler_name'].options}
@@ -225,7 +238,7 @@ for change in (
     dict(steps=1001), dict(steps=0), dict(denoise=0.8),
 ):
     assert failed_rules(KSampler.schema(), valid | change), change
-from dinkster_minimax import MiniMaxH3ImageToVideo
+from dinkster_model_families.minimax import MiniMaxH3ImageToVideo
 native = MiniMaxH3ImageToVideo.schema()
 assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']
 """,

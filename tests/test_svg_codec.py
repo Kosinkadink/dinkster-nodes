@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from dinkster_api.v1 import SVG_TYPE, TypeRegistry
-from dinkster_image import register_types
+from dinkster_media.image import register_types
 from dinkster_values import svg_meta
 
 
@@ -25,7 +25,7 @@ def test_svg_public_type_registers_in_two_fresh_python_processes() -> None:
     script = """
 import sys
 from dinkster_api.v1 import SVG_TYPE, TypeRegistry, materialize_svg
-from dinkster_image import register_types
+from dinkster_media.image import register_types
 from dinkster_values.builtin_types import SVG_TYPE as canonical
 
 assert SVG_TYPE is canonical

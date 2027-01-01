@@ -18,7 +18,7 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_sd.clip_sdxl import CLIPTextEncodeSDXL, CLIPTextEncodeSDXLRefiner
+from dinkster_model_families.sd.clip_sdxl import CLIPTextEncodeSDXL, CLIPTextEncodeSDXLRefiner
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -125,25 +125,32 @@ def test_manifest_preserves_sdxl_prompt_streams_and_refiner_metadata(
         try:
             manifest = (
                 Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-sd/dinkster-pack.toml"
+                / "packages/dinkster-nodes-model-families/dinkster-pack.toml"
             )
             (tmp_path / "sdxl_fixture.py").write_text(
                 "from test_comfy_clip_sdxl_nodes import SDXL_FIXTURES\n"
-                "from dinkster_sd import NODES as SD_NODES, register_types\n"
-                "NODES = (*SD_NODES, *SDXL_FIXTURES)\n",
+                "from dinkster_api.v1 import register_inference_types\n",
                 encoding="ascii",
             )
             source_manifest = tmp_path / "dinkster-pack.toml"
             source_manifest.write_text(
-                manifest.read_text(encoding="ascii")
-                .replace("\nnamespaces = [", '\nnamespaces = ["sdxl-fixture",')
-                .replace("dinkster_sd:NODES", "sdxl_fixture:NODES")
-                .replace("dinkster_sd:register_types", "sdxl_fixture:register_types"),
+                '[pack]\nname="sdxl-fixture"\npublisher="dinkster"\n'
+                'namespaces=["sdxl-fixture"]\n[pack.entry]\n'
+                'nodes="sdxl_fixture:SDXL_FIXTURES"\n'
+                'types="sdxl_fixture:register_inference_types"\n',
                 encoding="ascii",
             )
-            await composer.add_pack(
-                PackSpec(manifest=source_manifest, in_process=in_process, trust_reserved=True)
-            )
+            manifests = (manifest, source_manifest)
+            for selected in manifests:
+                await composer.add_pack(
+                    PackSpec(
+                        manifest=selected,
+                        in_process=in_process,
+                        trust_reserved=True,
+                        worker_group=None if in_process else "sdxl-fixture",
+                        group_manifests=() if in_process else manifests,
+                    )
+                )
             graph = Graph(
                 nodes={
                     "source": GraphNode("sdxl-fixture.source"),

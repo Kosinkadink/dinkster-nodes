@@ -4,22 +4,22 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import dinkster_3d_models
-import dinkster_flux
-import dinkster_hidream
-import dinkster_hunyuan
-import dinkster_latent
-import dinkster_misc_models
-import dinkster_qwen
-import dinkster_sd
+import dinkster_core.latent
+import dinkster_model_families.flux
+import dinkster_model_families.hidream
+import dinkster_model_families.hunyuan
+import dinkster_model_families.misc_models
+import dinkster_model_families.models_3d
+import dinkster_model_families.qwen
+import dinkster_model_families.sd
 import numpy as np
 import pytest
 from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_latent.latent import (
+from dinkster_core.latent.latent import (
     RepeatLatentBatch,
 )
-from dinkster_misc_models.mochi import EmptyMochiLatentVideo
+from dinkster_graph import Graph, GraphNode, Link
+from dinkster_model_families.misc_models.mochi import EmptyMochiLatentVideo
 
 from tests.async_scenarios import run_scenario
 
@@ -37,11 +37,11 @@ def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
         register_inference_types,
     )
     from dinkster_caches import MemoryLRUCache
+    from dinkster_core.latent.latent import PickFromLatentBatch
+    from dinkster_core.latent.latent_advanced import LatentBatchSeedBehavior
+    from dinkster_core.latent.post_processing import BatchLatentsNode
     from dinkster_engine import Engine
     from dinkster_inference.cli_args import args
-    from dinkster_latent.latent import PickFromLatentBatch
-    from dinkster_latent.latent_advanced import LatentBatchSeedBehavior
-    from dinkster_latent.post_processing import BatchLatentsNode
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_values import register_core_types
     from dinkster_workers import InProcessWorker
@@ -133,8 +133,8 @@ def test_latent_info_unknown_dimensions_do_not_fail_worker_execution() -> None:
         register_inference_types,
     )
     from dinkster_caches import MemoryLRUCache
+    from dinkster_core.latent.image_dimensions import GetLatentSize
     from dinkster_engine import Engine
-    from dinkster_latent.image_dimensions import GetLatentSize
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_values import register_core_types
     from dinkster_workers import InProcessWorker
@@ -204,7 +204,7 @@ def test_latent_info_unknown_dimensions_do_not_fail_worker_execution() -> None:
 
 def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
     schema = EmptyMochiLatentVideo.schema()
-    assert EmptyMochiLatentVideo in dinkster_misc_models.NODES
+    assert EmptyMochiLatentVideo in dinkster_model_families.misc_models.NODES
     assert schema.node_type == "dinkster.misc.models.empty_mochi_latent_video"
     assert schema.category == "model/latent/mochi"
     assert [(spec.id, spec.default) for spec in schema.inputs] == [
@@ -281,14 +281,14 @@ def test_latent_schemas_use_exact_core_interfaces(
     node = next(
         node
         for pack in (
-            dinkster_latent,
-            dinkster_sd,
-            dinkster_flux,
-            dinkster_hidream,
-            dinkster_misc_models,
-            dinkster_qwen,
-            dinkster_hunyuan,
-            dinkster_3d_models,
+            dinkster_core.latent,
+            dinkster_model_families.sd,
+            dinkster_model_families.flux,
+            dinkster_model_families.hidream,
+            dinkster_model_families.misc_models,
+            dinkster_model_families.qwen,
+            dinkster_model_families.hunyuan,
+            dinkster_model_families.models_3d,
         )
         for node in pack.NODES
         if node.schema().node_type == node_id

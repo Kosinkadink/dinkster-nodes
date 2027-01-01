@@ -19,9 +19,9 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_latent,
 )
+from dinkster_core.latent.audio_latent import GetAudioLatentSize
 from dinkster_engine import ExecutionError
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_latent.audio_latent import GetAudioLatentSize
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
@@ -44,9 +44,8 @@ def test_ordinary_manifest_creates_audio_latents_twice(in_process: bool) -> None
         )
         try:
             for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-                ("dinkster-audio-models", "dinkster_audio_models"),
+                ("dinkster-core", "dinkster_core"),
+                ("dinkster-model-families", "dinkster_model_families"),
             ):
                 await composer.add_pack(
                     _installed_pack_spec(identity, module, in_process=in_process)
@@ -79,10 +78,10 @@ def test_audio_encoder_describes_the_decoded_waveform_timeline() -> None:
     from dinkster_api.v1 import initialize_inference_process
 
     initialize_inference_process()
+    from dinkster_core.latent.audio_vae import VAEDecodeAudio, VAEEncodeAudio
     from dinkster_inference.ldm.audio.autoencoder import AudioOobleckVAE
     from dinkster_inference.model_patcher import ModelPatcher
     from dinkster_inference.sd import VAE
-    from dinkster_latent.audio_vae import VAEDecodeAudio, VAEEncodeAudio
 
     model = AudioOobleckVAE(
         channels=4, latent_dim=3, c_mults=[1, 2], strides=[2, 4], sample_latent=False
@@ -236,7 +235,7 @@ def test_audio_size_production_manifest_both_hosts_twice(tmp_path: Path, in_proc
         )
         try:
             await composer.add_pack(
-                _installed_pack_spec("dinkster-latent", "dinkster_latent", in_process=in_process)
+                _installed_pack_spec("dinkster-core", "dinkster_core", in_process=in_process)
             )
             await composer.add_pack(PackSpec(manifest=manifest, in_process=in_process))
             nodes = {"source": GraphNode("audio-size-fixture.source")}

@@ -17,25 +17,25 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
 )
-from dinkster_conditioning.clip import (
+from dinkster_core.conditioning.clip import (
     CLIPSetLastLayer,
     CLIPTextEncode,
     CLIPVisionEncode,
 )
-from dinkster_conditioning.clip_model_specific import T5TokenizerOptions
-from dinkster_flux.flux_conditioning import (
+from dinkster_core.conditioning.clip_model_specific import T5TokenizerOptions
+from dinkster_graph import Graph, GraphNode, Link
+from dinkster_model_families.flux.flux_conditioning import (
     CLIPTextEncodeFlux,
     FluxDisableGuidance,
     FluxGuidance,
     FluxKontextMultiReferenceLatentMethod,
 )
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_hidream.clip_model_specific import CLIPTextEncodeHiDream
-from dinkster_misc_models.clip_model_specific import (
+from dinkster_model_families.hidream.clip_model_specific import CLIPTextEncodeHiDream
+from dinkster_model_families.misc_models.clip_model_specific import (
     CLIPTextEncodeLumina2,
     CLIPTextEncodePixArtAlpha,
 )
-from dinkster_sd.clip import unCLIPConditioning
+from dinkster_model_families.sd.clip import unCLIPConditioning
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tests.async_scenarios import run_scenario
@@ -302,14 +302,10 @@ def test_ordinary_pack_encodes_original_and_selected_layers(
                 'types="clip_fixture:register_inference_types"\n',
                 encoding="ascii",
             )
-            specs = [
-                _installed_pack_spec(identity, module, in_process=in_process)
-                for identity, module in (
-                    ("dinkster-latent", "dinkster_latent"),
-                    ("dinkster-conditioning", "dinkster_conditioning"),
-                )
-            ]
-            specs.append(PackSpec(source_manifest, in_process=in_process))
+            specs = (
+                _installed_pack_spec("dinkster-core", "dinkster_core", in_process=in_process),
+                PackSpec(source_manifest, in_process=in_process),
+            )
             manifests = tuple(Path(spec.manifest) for spec in specs)
             for spec in specs:
                 await composer.add_pack(

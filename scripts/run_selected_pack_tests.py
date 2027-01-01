@@ -55,44 +55,37 @@ _SUITES = {
         pack: (f"packages/{directory}/tests/test_*.py",)
         for pack, directory in _PACK_DIRECTORIES.items()
     },
-    "dinkster-image": (
-        "packages/dinkster-nodes-image/tests/test_*.py",
+    "dinkster-media": (
+        "packages/dinkster-nodes-media/tests/test_*.py",
         "tests/test_image_*.py",
         "tests/test_glsl_shader.py",
-    ),
-    "dinkster-audio": (
-        "packages/dinkster-nodes-audio/tests/test_*.py",
         "tests/test_audio_*.py",
         "tests/test_media_*.py",
+        "tests/test_video_*.py",
+        "tests/test_workflow_library.py",
     ),
-    "dinkster-audio-models": (
+    "dinkster-model-families": (
+        "packages/dinkster-nodes-model-families/tests/test_*.py",
         "tests/first_party_runtime/test_audio_latent_torch.py::test_ordinary_manifest_creates_audio_latents_twice",
         "tests/test_comfy_conditioning_nodes.py::test_audio_timing_and_video_percentage_area_preserve_sources",
-    ),
-    "dinkster-cosmos": ("tests/test_comfy_cosmos_conditioning_nodes.py",),
-    "dinkster-minimax": (
+        "tests/test_comfy_cosmos_conditioning_nodes.py",
         "tests/first_party_runtime/test_minimax_h3_continuation_torch.py",
         "tests/first_party_runtime/test_minimax_h3_reference_torch.py",
-    ),
-    "dinkster-qwen": tuple(
+    )
+    + tuple(
         "tests/test_comfy_reference_conditioning_nodes.py::"
         f"test_model_encoder_authored_images_are_optional_in_native_graphs[{state}-TextEncodeQwenImage21]"
         for state in ("absent", "unconnected", "sparse")
     ),
     "dinkster-nvidia-rtx": ("tests/test_nvidia_rtx.py",),
-    "dinkster-video": (
-        "packages/dinkster-nodes-video/tests/test_*.py",
-        "tests/test_video_*.py",
-        "tests/test_media_*.py",
-        "tests/test_workflow_library.py",
-    ),
     "dinkster-3d": (
         "packages/dinkster-nodes-3d/tests/test_*.py",
         "tests/test_model3d_*.py",
         "tests/test_splat_*.py",
         "tests/test_layer_documents.py",
     ),
-    "dinkster-text": (
+    "dinkster-utilities": (
+        "packages/dinkster-nodes-utilities/tests/test_*.py",
         "tests/test_comfy_text_nodes.py",
         "tests/test_save_text.py",
         "tests/test_text_comfy_goldens.py",

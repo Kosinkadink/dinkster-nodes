@@ -8,8 +8,7 @@ from typing import cast
 
 import pytest
 from dinkster_api.v1 import Input, Item, Members, Node, NodeSchema, Output, TypeExpr
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_models.model_merging import (
+from dinkster_core.models.model_merging import (
     CLIPMergeAdd,
     CLIPMergeSimple,
     CLIPMergeSubtract,
@@ -18,6 +17,7 @@ from dinkster_models.model_merging import (
     ModelMergeSimple,
     ModelMergeSubtract,
 )
+from dinkster_graph import Graph, GraphNode, Link
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -177,11 +177,11 @@ def test_manifest_registers_model_types_for_graph_execution(
         try:
             manifest = (
                 Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-models/dinkster-pack.toml"
+                / "packages/dinkster-nodes-core/dinkster-pack.toml"
             )
             (tmp_path / "merging_fixture_sources.py").write_text(
                 "from test_comfy_model_merging_nodes import PATCHER_NODES\n"
-                "from dinkster_models.types import register_types\n"
+                "from dinkster_core.models.types import register_types\n"
                 "NODES = PATCHER_NODES\n",
                 encoding="ascii",
             )

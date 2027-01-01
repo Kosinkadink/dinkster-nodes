@@ -9,9 +9,9 @@ from typing import Any, cast
 
 import pytest
 from dinkster_api.v1 import MultiStreamLatent, Node, inference_nodes, initialize_inference_process
-from dinkster_latent.audio_vae import VAEDecodeAudio, VAEDecodeAudioTiled
-from dinkster_latent.image_dimensions import GetLatentSize
-from dinkster_latent.vae import VAEDecode, VAEEncode
+from dinkster_core.latent.audio_vae import VAEDecodeAudio, VAEDecodeAudioTiled
+from dinkster_core.latent.image_dimensions import GetLatentSize
+from dinkster_core.latent.vae import VAEDecode, VAEEncode
 
 
 @pytest.fixture
@@ -198,9 +198,9 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
 def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> None:
     torch = pytest.importorskip("torch")
     from dinkster_api.v1 import Record, assemble_video
+    from dinkster_media.video.video_frames import GetVideoFrames
+    from dinkster_media.video.video_load import LoadVideo
     from dinkster_values import edited_image_from_array
-    from dinkster_video.video_frames import GetVideoFrames
-    from dinkster_video.video_load import LoadVideo
 
     initialize_inference_process()
     runtime = importlib.import_module("dinkster_inference.sd")
@@ -264,9 +264,9 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
 ) -> None:
     torch = pytest.importorskip("torch")
     from dinkster_api.v1 import Record, assemble_video
+    from dinkster_media.video.video_frames import GetVideoFrames
+    from dinkster_media.video.video_load import LoadVideo
     from dinkster_schema import use_reporter
-    from dinkster_video.video_frames import GetVideoFrames
-    from dinkster_video.video_load import LoadVideo
 
     initialize_inference_process()
     runtime = importlib.import_module("dinkster_inference.sd")

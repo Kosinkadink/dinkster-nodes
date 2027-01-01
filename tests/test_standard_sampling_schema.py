@@ -16,7 +16,7 @@ def test_native_sampling_choices_match_the_installed_upstream_engine() -> None:
 import importlib
 import torch
 from dinkster_inference_wire.process import initialize_inference_process
-from dinkster_sampling.standard_sampling import KSampler
+from dinkster_core.sampling.standard_sampling import KSampler
 from dinkster_schema import ComboOption, ComboWidget
 
 assert torch.cuda.device_count() == 0

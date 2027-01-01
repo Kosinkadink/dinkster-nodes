@@ -6,14 +6,14 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from dinkster_api.v1 import TypeRegistry, blend, linear_to_srgb
-from dinkster_image import register_types
-from dinkster_image.compositor_types import (
+from dinkster_media.image import register_types
+from dinkster_media.image.compositor_types import (
     BLEND_MODES,
     COMPOSITOR_TYPE,
     CompositorSourceLayer,
     LayerStack,
 )
-from dinkster_image.image_compositor import ImageCompositor
+from dinkster_media.image.image_compositor import ImageCompositor
 
 
 def test_pack_compositor_codec_is_independent_of_registration_order() -> None:
@@ -51,8 +51,8 @@ def test_pack_compositor_codec_is_independent_of_registration_order() -> None:
 
 
 def test_perceptual_and_linear_light_compositing_are_distinct_and_exact() -> None:
-    from dinkster_image.layer_document import migrate_layers
     from dinkster_image_document.document import ImageDocument
+    from dinkster_media.image.layer_document import migrate_layers
 
     black = CompositorSourceLayer(np.zeros((1, 1, 1, 3)), None, "Black", 0, 0, 1, 1)
     white = replace(black, image=np.ones((1, 1, 1, 3)), name="White", opacity=0.5)
@@ -95,7 +95,7 @@ def test_representative_blend_mode_values(mode: str, expected: tuple[float, floa
 
 
 def test_every_blend_mode_is_finite_and_dissolve_is_deterministic() -> None:
-    from dinkster_image.layer_document import migrate_layers
+    from dinkster_media.image.layer_document import migrate_layers
 
     colors = np.asarray([[[0.2, 0.5, 0.8]]], dtype=np.float32)
     for mode in BLEND_MODES:

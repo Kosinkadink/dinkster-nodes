@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from dinkster_audio.audio_generators import EmptyAudio
+from dinkster_media.audio.audio_generators import EmptyAudio
 
 _CASES = json.loads(
     (Path(__file__).parent / "goldens" / "audio_io_e20d433a.json").read_text("utf-8")

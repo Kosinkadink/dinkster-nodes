@@ -1,0 +1,102 @@
+"""Observable pose pixels, input preservation and ordinary portable transport."""
+
+import copy
+import json
+from typing import Any
+
+import pytest
+import torch
+from dinkster_media.image.pose import RenderPose, poses_from_json
+
+OPTIONS = dict(
+    draw_body=False,
+    draw_hands=False,
+    draw_face=False,
+    draw_feet=False,
+    stick_width=4,
+    face_point_size=1,
+    score_threshold=0.5,
+    draw_head=False,
+)
+
+
+def frames() -> list[dict[str, Any]]:
+    person = {
+        name: [-20.0, -20.0, 0.0] * count
+        for name, count in (
+            ("pose_keypoints_2d", 18),
+            ("face_keypoints_2d", 70),
+            ("hand_right_keypoints_2d", 21),
+            ("hand_left_keypoints_2d", 21),
+            ("foot_keypoints_2d", 6),
+        )
+    }
+    person["face_keypoints_2d"][:6] = [11.75, 9.5, 0.5, 27, 20, 0.49]
+    person["face_keypoints_2d"][-6:] = [33, 29, 1, 35, 30, 1]
+    return [
+        {"canvas_width": 48, "canvas_height": 40, "people": [person]},
+        {"canvas_width": 48, "canvas_height": 40, "people": []},
+    ]
+
+
+def _render(keypoints: list[dict[str, Any]], **options: Any) -> torch.Tensor:
+    poses = poses_from_json(json.dumps(keypoints))
+    return torch.as_tensor(RenderPose.execute(poses=poses, **options)["image"])
+
+
+def expected_face() -> torch.Tensor:
+    expected = torch.zeros(2, 40, 48, 3)
+    for x, y in ((11, 9), (10, 9), (12, 9), (11, 8), (11, 10)):
+        expected[0, y, x] = 1
+    return expected
+
+
+def test_face_threshold_eye_drop_first_canvas_and_source_preservation() -> None:
+    keypoints = frames()
+    original = copy.deepcopy(keypoints)
+    result = _render(keypoints, **{**OPTIONS, "draw_face": True})
+    torch.testing.assert_close(result, expected_face(), rtol=0, atol=0)
+    assert keypoints == original
+    assert result.dtype == torch.float32 and result.device.type == "cpu"
+
+
+@pytest.mark.parametrize(
+    ("field", "toggle", "index", "rgb"),
+    (
+        ("pose_keypoints_2d", "draw_body", 2, (255, 170, 0)),
+        ("pose_keypoints_2d", "draw_head", 0, (255, 0, 0)),
+        ("foot_keypoints_2d", "draw_feet", 0, (255, 0, 0)),
+        ("hand_right_keypoints_2d", "draw_hands", 0, (0, 0, 255)),
+        ("hand_left_keypoints_2d", "draw_hands", 0, (0, 0, 255)),
+    ),
+)
+def test_independent_toggles_use_correct_group_colors(
+    field: str, toggle: str, index: int, rgb: tuple[int, int, int]
+) -> None:
+    keypoints = frames()[:1]
+    person = keypoints[0]["people"][0]
+    person["face_keypoints_2d"] = [-20, -20, 0] * 70
+    person[field][index * 3 : index * 3 + 3] = [15.5, 19.25, 0.5]
+    result = _render(keypoints, **{**OPTIONS, toggle: True})
+    expected = torch.zeros(1, 40, 48, 3)
+    for y in range(15, 24):
+        for x in range(11, 20):
+            if (x - 15) ** 2 + (y - 19) ** 2 <= 16:
+                expected[0, y, x] = torch.tensor(rgb) / 255
+    torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
+def test_body_limb_fills_between_markers_and_respects_width() -> None:
+    keypoints = frames()[:1]
+    person = keypoints[0]["people"][0]
+    person["pose_keypoints_2d"][3:9] = [10, 20, 1, 30, 20, 1]
+    image = _render(keypoints=keypoints, **{**OPTIONS, "draw_body": True, "stick_width": 2})
+    assert image[0, 20, 20].tolist() == [1, 0, 0]
+    assert image[0, 24, 20].tolist() == [0, 0, 0]
+    torch.testing.assert_close(image[0, 20, 10], torch.tensor([255, 85, 0]) / 255, rtol=0, atol=0)
+    torch.testing.assert_close(image[0, 20, 30], torch.tensor([255, 170, 0]) / 255, rtol=0, atol=0)
+
+
+def test_disabled_groups_are_black() -> None:
+    disabled = _render(keypoints=frames(), **OPTIONS)
+    assert disabled.shape == (2, 40, 48, 3) and torch.count_nonzero(disabled) == 0

@@ -6,8 +6,8 @@ import tomllib
 from pathlib import Path
 
 from dinkster_api.v1 import ComboOption, ComboWidget
-from dinkster_conditioning import NODES
-from dinkster_conditioning.controlnet import (
+from dinkster_core.conditioning import NODES
+from dinkster_core.conditioning.controlnet import (
     ControlNetApplyAdvanced,
     SetUnionControlNetType,
 )
@@ -17,11 +17,10 @@ def test_controlnet_schemas_register_the_first_party_ids() -> None:
     assert SetUnionControlNetType in NODES
     manifest = tomllib.loads(
         (
-            Path(__file__).resolve().parents[1]
-            / "packages/dinkster-nodes-conditioning/dinkster-pack.toml"
+            Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-core/dinkster-pack.toml"
         ).read_text()
     )
-    assert manifest["pack"]["namespaces"] == ["dinkster.conditioning"]
+    assert "dinkster.conditioning" in manifest["pack"]["namespaces"]
     expected_ids = {
         ControlNetApplyAdvanced: "dinkster.conditioning.control_net_apply_advanced",
         SetUnionControlNetType: "dinkster.conditioning.set_union_control_net_type",

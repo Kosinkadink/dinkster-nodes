@@ -6,8 +6,8 @@ from typing import Any
 
 import torch
 from dinkster_api.v1 import initialize_inference_process, materialize_latent
-from dinkster_minimax import EmptyMiniMaxH3LatentAV, MiniMaxH3Continue, MiniMaxH3Join
-from dinkster_sampling.standard_sampling import KSampler
+from dinkster_core.sampling.standard_sampling import KSampler
+from dinkster_model_families.minimax import EmptyMiniMaxH3LatentAV, MiniMaxH3Continue, MiniMaxH3Join
 
 
 def _small_h3() -> Any:

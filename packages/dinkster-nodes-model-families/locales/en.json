@@ -1,0 +1,1286 @@
+{
+  "nodes": {
+    "dinkster.3d.models.empty_trellis2_latent_structure": {
+      "displayName": "Empty Trellis2 Latent Structure"
+    },
+    "dinkster.3d.models.pixal3_d_conditioning": {
+      "displayName": "Pixal3D Conditioning"
+    },
+    "dinkster.3d.models.pixal3_d_multi_view_conditioning": {
+      "displayName": "Pixal3D Multi-View Conditioning"
+    },
+    "dinkster.3d.models.trellis2_conditioning": {
+      "displayName": "Trellis2 Conditioning"
+    },
+    "dinkster.3d.models.trellis2_shape_stage": {
+      "displayName": "Trellis2 Shape Stage"
+    },
+    "dinkster.3d.models.trellis2_texture_stage": {
+      "displayName": "Trellis2 Texture Stage"
+    },
+    "dinkster.3d.models.trellis2_upsample_stage": {
+      "displayName": "Trellis2 Upsample Stage"
+    },
+    "dinkster.3d.models.tripo_splat_conditioning": {
+      "displayName": "TripoSplat Conditioning"
+    },
+    "dinkster.3d.models.tripo_splat_preprocess_image": {
+      "displayName": "TripoSplat Preprocess Image"
+    },
+    "dinkster.3d.models.tripo_splat_sampling_preview": {
+      "displayName": "TripoSplat Sampling Preview"
+    },
+    "dinkster.3d.models.vae_decode_tripo_splat": {
+      "displayName": "TripoSplat Decode"
+    },
+    "dinkster.3d.models.vae_decode_shape_trellis": {
+      "displayName": "Trellis2 VAE Decode Shape"
+    },
+    "dinkster.3d.models.vae_decode_structure_trellis2": {
+      "displayName": "Trellis2 VAE Decode Structure"
+    },
+    "dinkster.3d.models.vae_decode_texture_trellis": {
+      "displayName": "Trellis2 VAE Decode Texture"
+    },
+    "dinkster.audio.models.conditioning_stable_audio": {
+      "displayName": "Conditioning Stable Audio"
+    },
+    "dinkster.audio.models.empty_ace_step1_5_latent_audio": {
+      "displayName": "Empty ACE-Step 1.5 Latent Audio"
+    },
+    "dinkster.audio.models.empty_ace_step_latent_audio": {
+      "displayName": "Empty ACE-Step 1.0 Latent Audio"
+    },
+    "dinkster.audio.models.empty_yu_e2_latent_audio": {
+      "displayName": "Empty YuE2 Latent Audio"
+    },
+    "dinkster.audio.models.sheet_sage2_audio_to_abc": {
+      "displayName": "SheetSage2 Audio to ABC"
+    },
+    "dinkster.audio.models.text_encode_ace_step_audio": {
+      "displayName": "Text Encode ACE-Step Audio"
+    },
+    "dinkster.audio.models.text_encode_ace_step_audio1_5": {
+      "displayName": "Text Encode ACE-Step Audio 1.5"
+    },
+    "dinkster.audio.models.yu_e2_generate_abc": {
+      "displayName": "YuE2 Generate ABC"
+    },
+    "dinkster.audio.models.yu_e2_generate_music": {
+      "displayName": "YuE2 Generate Music"
+    },
+    "dinkster.cosmos.cosmos_image_to_video_latent": {
+      "displayName": "Cosmos Image to Video Latent"
+    },
+    "dinkster.cosmos.cosmos_predict2_image_to_video_latent": {
+      "displayName": "Cosmos Predict2 Image to Video Latent"
+    },
+    "dinkster.cosmos.empty_cosmos_latent_video": {
+      "displayName": "Empty Cosmos Latent Video"
+    },
+    "dinkster.flux.ultra_tex_conditioning": {
+      "displayName": "UltraTex Conditioning"
+    },
+    "dinkster.flux.clip_text_encode_flux": {
+      "displayName": "CLIP Text Encode Flux"
+    },
+    "dinkster.flux.empty_flux2_latent_image": {
+      "displayName": "Empty Flux 2 Latent"
+    },
+    "dinkster.flux.flux2_scheduler": {
+      "displayName": "Flux 2 Scheduler"
+    },
+    "dinkster.flux.flux3_layout_prompt": {
+      "displayName": "FLUX 3 Image Layout Prompt"
+    },
+    "dinkster.flux.flux_disable_guidance": {
+      "displayName": "Flux Disable Guidance"
+    },
+    "dinkster.flux.flux_guidance": {
+      "displayName": "Flux Guidance"
+    },
+    "dinkster.flux.flux_kv_cache": {
+      "displayName": "Flux KV Cache"
+    },
+    "dinkster.flux.flux_kontext_image_scale": {
+      "displayName": "Flux Kontext Image Scale"
+    },
+    "dinkster.flux.flux_kontext_multi_reference_latent_method": {
+      "displayName": "Edit Model Reference Method"
+    },
+    "dinkster.flux.uso_style_reference": {
+      "displayName": "Apply USO Style Reference"
+    },
+    "dinkster.hidream.clip_text_encode_hi_dream": {
+      "displayName": "CLIP Text Encode (HiDream)"
+    },
+    "dinkster.hidream.empty_hi_dream_o1_latent_image": {
+      "displayName": "Empty HiDream-O1 Latent Image"
+    },
+    "dinkster.hidream.hi_dream_o1_patch_seam_smoothing": {
+      "displayName": "HiDream-O1 Patch Seam Smoothing"
+    },
+    "dinkster.hidream.hi_dream_o1_reference_images": {
+      "displayName": "HiDream-O1 Reference Images"
+    },
+    "dinkster.hidream.sense_nova_conditioning": {
+      "displayName": "SenseNova Conditioning"
+    },
+    "dinkster.hidream.sense_nova_interleave_decode": {
+      "displayName": "SenseNova Interleave Decode"
+    },
+    "dinkster.hunyuan.clip_text_encode_hunyuan_di_t": {
+      "displayName": "CLIP Text Encode (Hunyuan Image)"
+    },
+    "dinkster.hunyuan.empty_hunyuan_image_latent": {
+      "displayName": "Empty Hunyuan Image Latent"
+    },
+    "dinkster.hunyuan.empty_hunyuan_latent_video": {
+      "displayName": "Empty Hunyuan Video 1.0 Latent"
+    },
+    "dinkster.hunyuan.empty_hunyuan_video15_latent": {
+      "displayName": "Empty Hunyuan Video 1.5 Latent"
+    },
+    "dinkster.hunyuan.empty_latent_hunyuan3_dv2": {
+      "displayName": "Empty Hunyuan 3D V2 Latent"
+    },
+    "dinkster.hunyuan.hunyuan3_dv2_conditioning": {
+      "displayName": "Hunyuan 3D V2 Conditioning"
+    },
+    "dinkster.hunyuan.hunyuan3_dv2_conditioning_multi_view": {
+      "displayName": "Hunyuan 3D V2 Conditioning Multi View"
+    },
+    "dinkster.hunyuan.hunyuan_image_to_video": {
+      "displayName": "Hunyuan Image to Video"
+    },
+    "dinkster.hunyuan.hunyuan_refiner_latent": {
+      "displayName": "Hunyuan Latent Refiner"
+    },
+    "dinkster.hunyuan.hunyuan_video15_image_to_video": {
+      "displayName": "Hunyuan Video 1.5 Image to Video"
+    },
+    "dinkster.hunyuan.hunyuan_video15_latent_upscale_with_model": {
+      "displayName": "Hunyuan Video 1.5 Latent Upscale with Model"
+    },
+    "dinkster.hunyuan.hunyuan_video15_super_resolution": {
+      "displayName": "Hunyuan Video 1.5 Super Resolution"
+    },
+    "dinkster.hunyuan.text_encode_hunyuan_video_image_to_video": {
+      "displayName": "Text Encode Hunyuan Video Image to Video"
+    },
+    "dinkster.hunyuan.vae_decode_hunyuan3_d": {
+      "displayName": "Hunyuan 3D VAE Decode"
+    },
+    "dinkster.llm.text_generate_v2": {
+      "displayName": "Generate Text with Media"
+    },
+    "dinkster.llm.open_model_state": {
+      "displayName": "Load or Create Model State"
+    },
+    "dinkster.llm.save_model_state": {
+      "displayName": "Save Model State"
+    },
+    "dinkster.llm.wevisone_detect": {
+      "displayName": "WeVisOne-VL Detect"
+    },
+    "dinkster.ltx.empty_ltxv_latent_video": {
+      "displayName": "Empty LTXV Latent Video"
+    },
+    "dinkster.ltx.get_ic_lo_ra_parameters": {
+      "displayName": "Get IC-LoRA Parameters"
+    },
+    "dinkster.ltx.ltxav_text_encoder_loader": {
+      "displayName": "Load LTXV Audio Text Encoder"
+    },
+    "dinkster.ltx.ltxv_add_generated_keyframes": {
+      "displayName": "LTXV Add Generated Keyframes"
+    },
+    "dinkster.ltx.ltxv_add_guide": {
+      "displayName": "LTXV Add Guide"
+    },
+    "dinkster.ltx.ltxv_add_latent_guide": {
+      "displayName": "LTXV Add Latent Guide"
+    },
+    "dinkster.ltx.ltxv_audio_vae_decode": {
+      "displayName": "LTXV Audio VAE Decode"
+    },
+    "dinkster.ltx.ltxv_audio_vae_encode": {
+      "displayName": "LTXV Audio VAE Encode"
+    },
+    "dinkster.ltx.ltxv_audio_vae_loader": {
+      "displayName": "Load LTXV Audio VAE"
+    },
+    "dinkster.ltx.ltxv_concat_av_latent": {
+      "displayName": "Concatenate AV Latent"
+    },
+    "dinkster.ltx.ltxv_conditioning": {
+      "displayName": "LTXV Conditioning"
+    },
+    "dinkster.ltx.ltxv_context_windows": {
+      "displayName": "LTXV Context Windows"
+    },
+    "dinkster.ltx.ltxv_crop_guides": {
+      "displayName": "LTXV Crop Guides"
+    },
+    "dinkster.ltx.ltxv_dual_cfg_guider": {
+      "displayName": "LTXV Dual CFG Guider"
+    },
+    "dinkster.ltx.ltxv_duration_predictor": {
+      "displayName": "LTXV Duration Predictor"
+    },
+    "dinkster.ltx.ltxv_empty_latent_audio": {
+      "displayName": "Empty LTXV Latent Audio"
+    },
+    "dinkster.ltx.ltxv_freeze_latent": {
+      "displayName": "LTXV Freeze Latent"
+    },
+    "dinkster.ltx.ltxv_generated_keyframes_to_guides": {
+      "displayName": "LTXV Generated Keyframes to Guides"
+    },
+    "dinkster.ltx.ltxv_img_to_video": {
+      "displayName": "LTXV Image to Video"
+    },
+    "dinkster.ltx.ltxv_img_to_video_inplace": {
+      "displayName": "LTXV Image to Video in Place"
+    },
+    "dinkster.ltx.ltxv_latent_upsampler": {
+      "displayName": "LTXV Latent Upsampler"
+    },
+    "dinkster.ltx.ltxv_modality_guidance": {
+      "displayName": "LTXV Modality Guidance (A/V Coupling)"
+    },
+    "dinkster.ltx.ltxv_preprocess": {
+      "displayName": "LTXV Preprocess"
+    },
+    "dinkster.ltx.ltxv_reference_audio": {
+      "displayName": "LTXV Reference Audio (ID-LoRA)"
+    },
+    "dinkster.ltx.ltxv_scheduler": {
+      "displayName": "LTXV Scheduler"
+    },
+    "dinkster.ltx.ltxv_separate_av_latent": {
+      "displayName": "Separate AV Latent"
+    },
+    "dinkster.ltx.ltxv_separate_generated_keyframes": {
+      "displayName": "LTXV Separate Generated Keyframes"
+    },
+    "dinkster.ltx.ltxv_spatio_temporal_guidance": {
+      "displayName": "LTXV Spatio-Temporal Guidance (STG)"
+    },
+    "dinkster.ltx.model_sampling_ltxv": {
+      "displayName": "Model Sampling LTXV"
+    },
+    "dinkster.ltx.text_generate_ltx2_prompt": {
+      "displayName": "Generate LTX2 Prompt"
+    },
+    "dinkster.minimax.mini_max_h3_context_windows": {
+      "displayName": "MiniMax H3 Context Windows"
+    },
+    "dinkster.minimax.mini_max_h3_image_conditioning": {
+      "displayName": "MiniMax H3 Image Conditioning"
+    },
+    "dinkster.minimax.mini_max_h3_latent_upscale_with_model": {
+      "displayName": "MiniMax H3 Latent Upscale with Model"
+    },
+    "dinkster.minimax.ph3_image_conditioning": {
+      "displayName": "PH3 Image Conditioning"
+    },
+    "dinkster.minimax.empty_mini_max_h3_latent_av": {
+      "displayName": "Empty MiniMax H3 AV Latent"
+    },
+    "dinkster.minimax.empty_mini_max_music3_latent_audio": {
+      "displayName": "Empty MiniMax Music3 Latent Audio"
+    },
+    "dinkster.minimax.mini_max_h3_add_guide": {
+      "displayName": "Add Guide for MiniMax H3"
+    },
+    "dinkster.minimax.mini_max_h3_fun_control_net_apply": {
+      "displayName": "Apply MiniMax H3 Fun ControlNet"
+    },
+    "dinkster.minimax.mini_max_h3_image_to_video": {
+      "displayName": "MiniMax H3 Image to Video"
+    },
+    "dinkster.minimax.mini_max_h3_reference_to_video": {
+      "displayName": "MiniMax H3 Reference to Video"
+    },
+    "dinkster.minimax.mini_max_h3_sigma_shift": {
+      "displayName": "Model Sampling MiniMax H3"
+    },
+    "dinkster.minimax.mini_max_music3_text_encode": {
+      "displayName": "MiniMax Music3 Text Encode"
+    },
+    "dinkster.minimax.reference_timbre_audio": {
+      "displayName": "Set Reference Audio"
+    },
+    "dinkster.minimax.continue_h3": {
+      "displayName": "Continue MiniMax H3"
+    },
+    "dinkster.minimax.join_h3": {
+      "displayName": "Join MiniMax H3"
+    },
+    "dinkster.misc.models.ar_video_i2_v": {
+      "displayName": "AR Video I2V"
+    },
+    "dinkster.misc.models.anima_ll_lite_apply": {
+      "displayName": "Apply Anima LLLite"
+    },
+    "dinkster.misc.models.bernini_conditioning": {
+      "displayName": "Bernini Conditioning"
+    },
+    "dinkster.misc.models.build_json_prompt_ideogram": {
+      "displayName": "Build JSON Prompt (Ideogram)"
+    },
+    "dinkster.misc.models.clip_text_encode_kandinsky5": {
+      "displayName": "CLIP Text Encode (Kandinsky 5)"
+    },
+    "dinkster.misc.models.clip_text_encode_lumina2": {
+      "displayName": "CLIP Text Encode (Lumina 2)"
+    },
+    "dinkster.misc.models.clip_text_encode_pix_art_alpha": {
+      "displayName": "CLIP Text Encode (PixArt Alpha)"
+    },
+    "dinkster.misc.models.chroma_radiance_options": {
+      "displayName": "Chroma Radiance Options"
+    },
+    "dinkster.misc.models.empty_ar_video_latent": {
+      "displayName": "Empty AR Video Latent"
+    },
+    "dinkster.misc.models.empty_chroma_radiance_latent_image": {
+      "displayName": "Empty Chroma Radiance Latent Image"
+    },
+    "dinkster.misc.models.empty_mochi_latent_video": {
+      "displayName": "Empty Mochi Latent Video"
+    },
+    "dinkster.misc.models.ideogram4_scheduler": {
+      "displayName": "Ideogram 4 Scheduler"
+    },
+    "dinkster.misc.models.instruct_pix_to_pix_conditioning": {
+      "displayName": "InstructPix2Pix Conditioning"
+    },
+    "dinkster.misc.models.kandinsky5_image_to_video": {
+      "displayName": "Kandinsky 5 Image to Video"
+    },
+    "dinkster.misc.models.lotus_conditioning": {
+      "displayName": "Lotus Conditioning"
+    },
+    "dinkster.misc.models.moss_image_control": {
+      "displayName": "MOSS-Image Color or Depth Control"
+    },
+    "dinkster.misc.models.moss_image_layout_prompt": {
+      "displayName": "MOSS-Image Layout Prompt"
+    },
+    "dinkster.misc.models.supir_apply": {
+      "displayName": "Apply SUPIR Patch"
+    },
+    "dinkster.misc.models.sampler_ar_video": {
+      "displayName": "Sampler AR Video"
+    },
+    "dinkster.misc.models.sense_nova_sampling_options": {
+      "displayName": "SenseNova Sampling Options"
+    },
+    "dinkster.misc.models.text_encode_boogu_edit": {
+      "displayName": "Text Encode Boogu Edit"
+    },
+    "dinkster.misc.models.text_encode_fibo2": {
+      "displayName": "Text Encode Fibo2"
+    },
+    "dinkster.misc.models.text_encode_joy_image_edit": {
+      "displayName": "Text Encode JoyImage Edit"
+    },
+    "dinkster.misc.models.text_encode_moss_image_edit": {
+      "displayName": "Text Encode MOSS-Image Edit"
+    },
+    "dinkster.misc.models.text_encode_mage_flow_edit": {
+      "displayName": "Text Encode MageFlow Edit"
+    },
+    "dinkster.misc.models.text_encode_ming_image_edit": {
+      "displayName": "Text Encode Ming Image Edit"
+    },
+    "dinkster.misc.models.text_encode_z_image_omni": {
+      "displayName": "Text Encode Z-Image Omni"
+    },
+    "dinkster.misc.models.z_image_fun_controlnet": {
+      "displayName": "Apply Fun ControlNet"
+    },
+    "dinkster.qwen.empty_qwen_image_layered_latent_image": {
+      "displayName": "Empty Qwen Image Layered Latent"
+    },
+    "dinkster.qwen.qwen_image21_cache": {
+      "displayName": "Qwen Image 2.1 Cache"
+    },
+    "dinkster.qwen.qwen_image_diffsynth_controlnet": {
+      "displayName": "Apply Qwen Image DiffSynth ControlNet"
+    },
+    "dinkster.qwen.text_encode_qwen_image21": {
+      "displayName": "Text Encode Qwen Image 2.1"
+    },
+    "dinkster.qwen.text_encode_qwen_image_edit": {
+      "displayName": "Text Encode Qwen Image Edit"
+    },
+    "dinkster.qwen.text_encode_qwen_image_edit_plus": {
+      "displayName": "Text Encode Qwen Image Edit Plus"
+    },
+    "dinkster.sd.clip_text_encode_sd3": {
+      "displayName": "CLIP Text Encode (SD3)"
+    },
+    "dinkster.sd.clip_text_encode_sdxl": {
+      "displayName": "CLIP Text Encode (SDXL)"
+    },
+    "dinkster.sd.clip_text_encode_sdxl_refiner": {
+      "displayName": "CLIP Text Encode (SDXL Refiner)"
+    },
+    "dinkster.sd.empty_sd3_latent_image": {
+      "displayName": "Empty SD3 Latent Image"
+    },
+    "dinkster.sd.gligen_loader": {
+      "displayName": "Load GLIGEN Model"
+    },
+    "dinkster.sd.gligen_text_box_apply": {
+      "displayName": "Apply GLIGEN Text Box"
+    },
+    "dinkster.sd.image_only_checkpoint_loader": {
+      "displayName": "Load Checkpoint Image Only (Image to Video Model)"
+    },
+    "dinkster.sd.image_only_checkpoint_save": {
+      "displayName": "Image Only Checkpoint Save"
+    },
+    "dinkster.sd.photo_maker_encode": {
+      "displayName": "PhotoMaker Encode"
+    },
+    "dinkster.sd.photo_maker_loader": {
+      "displayName": "Load PhotoMaker Model"
+    },
+    "dinkster.sd.sd_4_x_upscale_conditioning": {
+      "displayName": "SD 4X Upscale Conditioning"
+    },
+    "dinkster.sd.sv3_d_conditioning": {
+      "displayName": "SV3D Conditioning"
+    },
+    "dinkster.sd.svd_img2vid_conditioning": {
+      "displayName": "SVD Image to Video Conditioning"
+    },
+    "dinkster.sd.stable_cascade_empty_latent_image": {
+      "displayName": "Empty Stable Cascade Latent Image"
+    },
+    "dinkster.sd.stable_cascade_stage_b_conditioning": {
+      "displayName": "Stable Cascade Stage B Conditioning"
+    },
+    "dinkster.sd.stable_cascade_stage_c_vae_encode": {
+      "displayName": "Stable Cascade Stage C VAE Encode"
+    },
+    "dinkster.sd.stable_cascade_super_resolution_controlnet": {
+      "displayName": "Stable Cascade Super Resolution ControlNet"
+    },
+    "dinkster.sd.stable_zero123_conditioning": {
+      "displayName": "Stable Zero123 Conditioning"
+    },
+    "dinkster.sd.stable_zero123_conditioning_batched": {
+      "displayName": "Stable Zero123 Conditioning Batched"
+    },
+    "dinkster.sd.un_clip_checkpoint_loader": {
+      "displayName": "Load unCLIP Checkpoint"
+    },
+    "dinkster.sd.un_clip_conditioning": {
+      "displayName": "unCLIP Conditioning"
+    },
+    "dinkster.seedvr.seed_vr2_conditioning": {
+      "displayName": "Apply SeedVR2 Conditioning"
+    },
+    "dinkster.seedvr.seed_vr2_post_processing": {
+      "displayName": "Post-Process SeedVR2 Output"
+    },
+    "dinkster.seedvr.seed_vr2_preprocess": {
+      "displayName": "Pre-Process SeedVR2 Input"
+    },
+    "dinkster.seedvr.seed_vr2_temporal_chunk": {
+      "displayName": "Split SeedVR2 Latent"
+    },
+    "dinkster.seedvr.seed_vr2_temporal_merge": {
+      "displayName": "Merge SeedVR2 Latents"
+    },
+    "dinkster.void.void_inpaint_conditioning": {
+      "displayName": "VOID Inpaint Conditioning"
+    },
+    "dinkster.void.void_quadmask_preprocess": {
+      "displayName": "VOID Quadmask Preprocessor"
+    },
+    "dinkster.void.void_sampler": {
+      "displayName": "VOID Sampler"
+    },
+    "dinkster.void.void_warped_noise": {
+      "displayName": "VOID Warped Noise"
+    },
+    "dinkster.void.void_warped_noise_source": {
+      "displayName": "VOID Warped Noise Source"
+    },
+    "dinkster.wan.relay_vsr_conditioning": {
+      "displayName": "RelayVSR Conditioning"
+    },
+    "dinkster.wan.vsr_decode": {
+      "displayName": "VSR Decode"
+    },
+    "dinkster.wan.generate_tracks": {
+      "displayName": "Generate Video Tracks"
+    },
+    "dinkster.wan.scail2_colored_mask": {
+      "displayName": "Create SCAIL-2 Colored Mask"
+    },
+    "dinkster.wan.wan22_fun_control_to_video": {
+      "displayName": "Wan 2.2 Fun Control to Video"
+    },
+    "dinkster.wan.wan22_image_to_video_latent": {
+      "displayName": "Wan 2.2 Image to Video Latent"
+    },
+    "dinkster.wan.wan_animate2_cache": {
+      "displayName": "WanAnimate 2 Cache"
+    },
+    "dinkster.wan.wan_animate2_to_video": {
+      "displayName": "WanAnimate 2 to Video"
+    },
+    "dinkster.wan.wan_animate_to_video": {
+      "displayName": "WanAnimate to Video"
+    },
+    "dinkster.wan.wan_camera_embedding": {
+      "displayName": "Wan Camera Embedding"
+    },
+    "dinkster.wan.wan_camera_image_to_video": {
+      "displayName": "Wan Camera Image to Video"
+    },
+    "dinkster.wan.wan_context_windows_manual": {
+      "displayName": "Wan Context Windows"
+    },
+    "dinkster.wan.wan_dancer_encode_audio": {
+      "displayName": "WanDancer Encode Audio"
+    },
+    "dinkster.wan.wan_dancer_pad_keyframes": {
+      "displayName": "WanDancer Pad Keyframes"
+    },
+    "dinkster.wan.wan_dancer_pad_keyframes_list": {
+      "displayName": "WanDancer Pad Keyframes List"
+    },
+    "dinkster.wan.wan_dancer_video": {
+      "displayName": "WanDancer Video"
+    },
+    "dinkster.wan.wan_first_last_frame_to_video": {
+      "displayName": "Wan First Last Frame to Video"
+    },
+    "dinkster.wan.wan_fun_control_to_video": {
+      "displayName": "Wan Fun Control to Video"
+    },
+    "dinkster.wan.wan_hu_mo_image_to_video": {
+      "displayName": "Wan HuMo Image to Video"
+    },
+    "dinkster.wan.wan_image_to_video": {
+      "displayName": "Wan Image to Video"
+    },
+    "dinkster.wan.wan_infinite_talk_to_video": {
+      "displayName": "Wan InfiniteTalk to Video"
+    },
+    "dinkster.wan.wan_move_concat_track": {
+      "displayName": "WanMove Concatenate Track"
+    },
+    "dinkster.wan.wan_move_track_to_video": {
+      "displayName": "WanMove Track to Video"
+    },
+    "dinkster.wan.wan_move_tracks_from_coords": {
+      "displayName": "WanMove Tracks from Coordinates"
+    },
+    "dinkster.wan.wan_move_visualize_tracks": {
+      "displayName": "WanMove Visualize Tracks"
+    },
+    "dinkster.wan.wan_phantom_subject_to_video": {
+      "displayName": "Wan Phantom Subject to Video"
+    },
+    "dinkster.wan.wan_scail_to_video": {
+      "displayName": "Wan SCAIL to Video"
+    },
+    "dinkster.wan.wan_sound_image_to_video": {
+      "displayName": "Wan Sound Image to Video"
+    },
+    "dinkster.wan.wan_sound_image_to_video_extend": {
+      "displayName": "Wan Sound Image to Video Extend"
+    },
+    "dinkster.wan.wan_track_to_video": {
+      "displayName": "Wan Track to Video"
+    },
+    "dinkster.wan.wan_uni3_c_controlnet_apply": {
+      "displayName": "Apply Wan Uni3C ControlNet"
+    },
+    "dinkster.wan.wan_vace_to_video": {
+      "displayName": "Wan VACE to Video"
+    }
+  },
+  "searchTerms": {
+    "dinkster.3d.models.empty_trellis2_latent_structure": [
+      "EmptyTrellis2LatentStructure"
+    ],
+    "dinkster.3d.models.pixal3_d_conditioning": [
+      "Pixal3DConditioning"
+    ],
+    "dinkster.3d.models.pixal3_d_multi_view_conditioning": [
+      "Pixal3DMultiViewConditioning"
+    ],
+    "dinkster.3d.models.trellis2_conditioning": [
+      "Trellis2Conditioning"
+    ],
+    "dinkster.3d.models.trellis2_shape_stage": [
+      "Trellis2ShapeStage"
+    ],
+    "dinkster.3d.models.trellis2_texture_stage": [
+      "Trellis2TextureStage"
+    ],
+    "dinkster.3d.models.trellis2_upsample_stage": [
+      "Trellis2UpsampleStage"
+    ],
+    "dinkster.3d.models.tripo_splat_conditioning": [
+      "TripoSplatConditioning"
+    ],
+    "dinkster.3d.models.tripo_splat_preprocess_image": [
+      "TripoSplatPreprocessImage"
+    ],
+    "dinkster.3d.models.tripo_splat_sampling_preview": [
+      "TripoSplatSamplingPreview"
+    ],
+    "dinkster.3d.models.vae_decode_tripo_splat": [
+      "VAEDecodeTripoSplat"
+    ],
+    "dinkster.3d.models.vae_decode_shape_trellis": [
+      "VaeDecodeShapeTrellis"
+    ],
+    "dinkster.3d.models.vae_decode_structure_trellis2": [
+      "VaeDecodeStructureTrellis2"
+    ],
+    "dinkster.3d.models.vae_decode_texture_trellis": [
+      "VaeDecodeTextureTrellis"
+    ],
+    "dinkster.audio.models.conditioning_stable_audio": [
+      "ConditioningStableAudio"
+    ],
+    "dinkster.audio.models.empty_ace_step1_5_latent_audio": [
+      "EmptyAceStep1.5LatentAudio"
+    ],
+    "dinkster.audio.models.empty_ace_step_latent_audio": [
+      "EmptyAceStepLatentAudio"
+    ],
+    "dinkster.audio.models.empty_yu_e2_latent_audio": [
+      "EmptyYuE2LatentAudio"
+    ],
+    "dinkster.audio.models.sheet_sage2_audio_to_abc": [
+      "SheetSage2AudioToABC"
+    ],
+    "dinkster.audio.models.text_encode_ace_step_audio": [
+      "TextEncodeAceStepAudio"
+    ],
+    "dinkster.audio.models.text_encode_ace_step_audio1_5": [
+      "TextEncodeAceStepAudio1.5"
+    ],
+    "dinkster.audio.models.yu_e2_generate_abc": [
+      "yue2",
+      "music",
+      "abc",
+      "notation",
+      "YuE2GenerateABC"
+    ],
+    "dinkster.audio.models.yu_e2_generate_music": [
+      "yue2",
+      "music",
+      "audio",
+      "abc",
+      "YuE2GenerateMusic"
+    ],
+    "dinkster.cosmos.cosmos_image_to_video_latent": [
+      "CosmosImageToVideoLatent"
+    ],
+    "dinkster.cosmos.cosmos_predict2_image_to_video_latent": [
+      "CosmosPredict2ImageToVideoLatent"
+    ],
+    "dinkster.cosmos.empty_cosmos_latent_video": [
+      "EmptyCosmosLatentVideo"
+    ],
+    "dinkster.flux.clip_text_encode_flux": [
+      "CLIPTextEncodeFlux"
+    ],
+    "dinkster.flux.empty_flux2_latent_image": [
+      "EmptyFlux2LatentImage"
+    ],
+    "dinkster.flux.flux2_scheduler": [
+      "Flux2Scheduler"
+    ],
+    "dinkster.flux.flux3_layout_prompt": [
+      "Flux3LayoutPrompt"
+    ],
+    "dinkster.flux.flux_disable_guidance": [
+      "FluxDisableGuidance"
+    ],
+    "dinkster.flux.flux_guidance": [
+      "FluxGuidance"
+    ],
+    "dinkster.flux.flux_kv_cache": [
+      "FluxKVCache"
+    ],
+    "dinkster.flux.flux_kontext_image_scale": [
+      "FluxKontextImageScale"
+    ],
+    "dinkster.flux.flux_kontext_multi_reference_latent_method": [
+      "FluxKontextMultiReferenceLatentMethod"
+    ],
+    "dinkster.flux.uso_style_reference": [
+      "USOStyleReference"
+    ],
+    "dinkster.hidream.clip_text_encode_hi_dream": [
+      "hidream prompt",
+      "CLIPTextEncodeHiDream"
+    ],
+    "dinkster.hidream.empty_hi_dream_o1_latent_image": [
+      "EmptyHiDreamO1LatentImage"
+    ],
+    "dinkster.hidream.hi_dream_o1_patch_seam_smoothing": [
+      "HiDreamO1PatchSeamSmoothing"
+    ],
+    "dinkster.hidream.hi_dream_o1_reference_images": [
+      "HiDreamO1ReferenceImages"
+    ],
+    "dinkster.hidream.sense_nova_conditioning": [
+      "SenseNovaConditioning"
+    ],
+    "dinkster.hidream.sense_nova_interleave_decode": [
+      "SenseNovaInterleaveDecode"
+    ],
+    "dinkster.hunyuan.clip_text_encode_hunyuan_di_t": [
+      "CLIPTextEncodeHunyuanDiT"
+    ],
+    "dinkster.hunyuan.empty_hunyuan_image_latent": [
+      "EmptyHunyuanImageLatent"
+    ],
+    "dinkster.hunyuan.empty_hunyuan_latent_video": [
+      "EmptyHunyuanLatentVideo"
+    ],
+    "dinkster.hunyuan.empty_hunyuan_video15_latent": [
+      "EmptyHunyuanVideo15Latent"
+    ],
+    "dinkster.hunyuan.empty_latent_hunyuan3_dv2": [
+      "EmptyLatentHunyuan3Dv2"
+    ],
+    "dinkster.hunyuan.hunyuan3_dv2_conditioning": [
+      "Hunyuan3Dv2Conditioning"
+    ],
+    "dinkster.hunyuan.hunyuan3_dv2_conditioning_multi_view": [
+      "Hunyuan3Dv2ConditioningMultiView"
+    ],
+    "dinkster.hunyuan.hunyuan_image_to_video": [
+      "HunyuanImageToVideo"
+    ],
+    "dinkster.hunyuan.hunyuan_refiner_latent": [
+      "HunyuanRefinerLatent"
+    ],
+    "dinkster.hunyuan.hunyuan_video15_image_to_video": [
+      "HunyuanVideo15ImageToVideo"
+    ],
+    "dinkster.hunyuan.hunyuan_video15_latent_upscale_with_model": [
+      "HunyuanVideo15LatentUpscaleWithModel"
+    ],
+    "dinkster.hunyuan.hunyuan_video15_super_resolution": [
+      "HunyuanVideo15SuperResolution"
+    ],
+    "dinkster.hunyuan.text_encode_hunyuan_video_image_to_video": [
+      "TextEncodeHunyuanVideo_ImageToVideo"
+    ],
+    "dinkster.hunyuan.vae_decode_hunyuan3_d": [
+      "VAEDecodeHunyuan3D"
+    ],
+    "dinkster.llm.text_generate_v2": [
+      "LLM",
+      "gemma",
+      "TextGenerate",
+      "TextGenerateV2"
+    ],
+    "dinkster.llm.open_model_state": [
+      "KV cache",
+      "conversation",
+      "resume",
+      "OpenModelState"
+    ],
+    "dinkster.llm.save_model_state": [
+      "conversation",
+      "snapshot",
+      "SaveModelState"
+    ],
+    "dinkster.llm.wevisone_detect": [
+      "wevisone",
+      "segment",
+      "matting",
+      "grounding",
+      "pointing",
+      "ocr",
+      "WeVisOneDetect"
+    ],
+    "dinkster.ltx.empty_ltxv_latent_video": [
+      "EmptyLTXVLatentVideo"
+    ],
+    "dinkster.ltx.get_ic_lo_ra_parameters": [
+      "ic-lora",
+      "ic lora",
+      "iclora",
+      "downscale factor",
+      "reference downscale",
+      "GetICLoRAParameters"
+    ],
+    "dinkster.ltx.ltxav_text_encoder_loader": [
+      "LTXAVTextEncoderLoader"
+    ],
+    "dinkster.ltx.ltxv_add_generated_keyframes": [
+      "detailing",
+      "dfr",
+      "generated keyframes",
+      "LTXVAddGeneratedKeyframes"
+    ],
+    "dinkster.ltx.ltxv_add_guide": [
+      "LTXVAddGuide"
+    ],
+    "dinkster.ltx.ltxv_add_latent_guide": [
+      "latent guide",
+      "add latent guide",
+      "guide latent",
+      "LTXVAddLatentGuide"
+    ],
+    "dinkster.ltx.ltxv_audio_vae_decode": [
+      "LTXVAudioVAEDecode"
+    ],
+    "dinkster.ltx.ltxv_audio_vae_encode": [
+      "LTXVAudioVAEEncode"
+    ],
+    "dinkster.ltx.ltxv_audio_vae_loader": [
+      "LTXVAudioVAELoader"
+    ],
+    "dinkster.ltx.ltxv_concat_av_latent": [
+      "LTXVConcatAVLatent"
+    ],
+    "dinkster.ltx.ltxv_conditioning": [
+      "LTXVConditioning"
+    ],
+    "dinkster.ltx.ltxv_context_windows": [
+      "LTXVContextWindows"
+    ],
+    "dinkster.ltx.ltxv_crop_guides": [
+      "LTXVCropGuides"
+    ],
+    "dinkster.ltx.ltxv_dual_cfg_guider": [
+      "LTXVDualCFGGuider"
+    ],
+    "dinkster.ltx.ltxv_duration_predictor": [
+      "LTXVDurationPredictor"
+    ],
+    "dinkster.ltx.ltxv_empty_latent_audio": [
+      "LTXVEmptyLatentAudio"
+    ],
+    "dinkster.ltx.ltxv_freeze_latent": [
+      "LTXVFreezeLatent"
+    ],
+    "dinkster.ltx.ltxv_generated_keyframes_to_guides": [
+      "detailing",
+      "dfr",
+      "keyframe guides",
+      "LTXVGeneratedKeyframesToGuides"
+    ],
+    "dinkster.ltx.ltxv_img_to_video": [
+      "LTXVImgToVideo"
+    ],
+    "dinkster.ltx.ltxv_img_to_video_inplace": [
+      "LTXVImgToVideoInplace"
+    ],
+    "dinkster.ltx.ltxv_latent_upsampler": [
+      "LTXVLatentUpsampler"
+    ],
+    "dinkster.ltx.ltxv_modality_guidance": [
+      "LTXVModalityGuidance"
+    ],
+    "dinkster.ltx.ltxv_preprocess": [
+      "LTXVPreprocess"
+    ],
+    "dinkster.ltx.ltxv_reference_audio": [
+      "LTXVReferenceAudio"
+    ],
+    "dinkster.ltx.ltxv_scheduler": [
+      "LTXVScheduler"
+    ],
+    "dinkster.ltx.ltxv_separate_av_latent": [
+      "LTXVSeparateAVLatent"
+    ],
+    "dinkster.ltx.ltxv_separate_generated_keyframes": [
+      "detailing",
+      "dfr",
+      "peel keyframes",
+      "LTXVSeparateGeneratedKeyframes"
+    ],
+    "dinkster.ltx.ltxv_spatio_temporal_guidance": [
+      "LTXVSpatioTemporalGuidance"
+    ],
+    "dinkster.ltx.model_sampling_ltxv": [
+      "ModelSamplingLTXV"
+    ],
+    "dinkster.ltx.text_generate_ltx2_prompt": [
+      "prompt enhance",
+      "LLM",
+      "gemma",
+      "TextGenerateLTX2Prompt"
+    ],
+    "dinkster.minimax.empty_mini_max_h3_latent_av": [
+      "EmptyMiniMaxH3LatentAV"
+    ],
+    "dinkster.minimax.empty_mini_max_music3_latent_audio": [
+      "EmptyMiniMaxMusic3LatentAudio"
+    ],
+    "dinkster.minimax.mini_max_h3_add_guide": [
+      "MiniMaxH3AddGuide"
+    ],
+    "dinkster.minimax.mini_max_h3_fun_control_net_apply": [
+      "minimax controlnet",
+      "h3 controlnet",
+      "video inpaint controlnet",
+      "MiniMaxH3FunControlNetApply"
+    ],
+    "dinkster.minimax.mini_max_h3_image_to_video": [
+      "MiniMaxH3ImageToVideo"
+    ],
+    "dinkster.minimax.mini_max_h3_reference_to_video": [
+      "MiniMaxH3ReferenceToVideo"
+    ],
+    "dinkster.minimax.mini_max_h3_sigma_shift": [
+      "sigma shift",
+      "minimax shift",
+      "MiniMaxH3SigmaShift"
+    ],
+    "dinkster.minimax.mini_max_music3_text_encode": [
+      "MiniMaxMusic3TextEncode"
+    ],
+    "dinkster.minimax.reference_timbre_audio": [
+      "ReferenceTimbreAudio"
+    ],
+    "dinkster.misc.models.ar_video_i2_v": [
+      "ARVideoI2V"
+    ],
+    "dinkster.misc.models.anima_ll_lite_apply": [
+      "AnimaLLLiteApply"
+    ],
+    "dinkster.misc.models.bernini_conditioning": [
+      "BerniniConditioning"
+    ],
+    "dinkster.misc.models.build_json_prompt_ideogram": [
+      "BuildJsonPromptIdeogram"
+    ],
+    "dinkster.misc.models.clip_text_encode_kandinsky5": [
+      "kandinsky prompt",
+      "CLIPTextEncodeKandinsky5"
+    ],
+    "dinkster.misc.models.clip_text_encode_lumina2": [
+      "lumina prompt",
+      "CLIPTextEncodeLumina2"
+    ],
+    "dinkster.misc.models.clip_text_encode_pix_art_alpha": [
+      "pixart prompt",
+      "CLIPTextEncodePixArtAlpha"
+    ],
+    "dinkster.misc.models.chroma_radiance_options": [
+      "ChromaRadianceOptions"
+    ],
+    "dinkster.misc.models.empty_ar_video_latent": [
+      "EmptyARVideoLatent"
+    ],
+    "dinkster.misc.models.empty_chroma_radiance_latent_image": [
+      "EmptyChromaRadianceLatentImage"
+    ],
+    "dinkster.misc.models.empty_mochi_latent_video": [
+      "EmptyMochiLatentVideo"
+    ],
+    "dinkster.misc.models.ideogram4_scheduler": [
+      "Ideogram4Scheduler"
+    ],
+    "dinkster.misc.models.instruct_pix_to_pix_conditioning": [
+      "InstructPixToPixConditioning"
+    ],
+    "dinkster.misc.models.kandinsky5_image_to_video": [
+      "Kandinsky5ImageToVideo"
+    ],
+    "dinkster.misc.models.lotus_conditioning": [
+      "LotusConditioning"
+    ],
+    "dinkster.misc.models.moss_image_control": [
+      "MOSSImageControl"
+    ],
+    "dinkster.misc.models.moss_image_layout_prompt": [
+      "MOSSImageLayoutPrompt"
+    ],
+    "dinkster.misc.models.supir_apply": [
+      "SUPIRApply"
+    ],
+    "dinkster.misc.models.sampler_ar_video": [
+      "SamplerARVideo"
+    ],
+    "dinkster.misc.models.sense_nova_sampling_options": [
+      "SenseNovaSamplingOptions"
+    ],
+    "dinkster.misc.models.text_encode_boogu_edit": [
+      "TextEncodeBooguEdit"
+    ],
+    "dinkster.misc.models.text_encode_fibo2": [
+      "TextEncodeFibo2"
+    ],
+    "dinkster.misc.models.text_encode_joy_image_edit": [
+      "TextEncodeJoyImageEdit"
+    ],
+    "dinkster.misc.models.text_encode_moss_image_edit": [
+      "TextEncodeMOSSImageEdit"
+    ],
+    "dinkster.misc.models.text_encode_mage_flow_edit": [
+      "TextEncodeMageFlowEdit"
+    ],
+    "dinkster.misc.models.text_encode_ming_image_edit": [
+      "TextEncodeMingImageEdit"
+    ],
+    "dinkster.misc.models.text_encode_z_image_omni": [
+      "TextEncodeZImageOmni"
+    ],
+    "dinkster.misc.models.z_image_fun_controlnet": [
+      "z-image controlnet",
+      "qwen image 2.1 controlnet",
+      "controlnet union",
+      "fun controlnet",
+      "ZImageFunControlnet"
+    ],
+    "dinkster.qwen.empty_qwen_image_layered_latent_image": [
+      "EmptyQwenImageLayeredLatentImage"
+    ],
+    "dinkster.qwen.qwen_image21_cache": [
+      "QwenImage21Cache"
+    ],
+    "dinkster.qwen.qwen_image_diffsynth_controlnet": [
+      "QwenImageDiffsynthControlnet"
+    ],
+    "dinkster.qwen.text_encode_qwen_image21": [
+      "TextEncodeQwenImage21"
+    ],
+    "dinkster.qwen.text_encode_qwen_image_edit": [
+      "TextEncodeQwenImageEdit"
+    ],
+    "dinkster.qwen.text_encode_qwen_image_edit_plus": [
+      "TextEncodeQwenImageEditPlus"
+    ],
+    "dinkster.sd.clip_text_encode_sd3": [
+      "sd3 prompt",
+      "CLIPTextEncodeSD3"
+    ],
+    "dinkster.sd.clip_text_encode_sdxl": [
+      "CLIPTextEncodeSDXL"
+    ],
+    "dinkster.sd.clip_text_encode_sdxl_refiner": [
+      "CLIPTextEncodeSDXLRefiner"
+    ],
+    "dinkster.sd.empty_sd3_latent_image": [
+      "EmptySD3LatentImage"
+    ],
+    "dinkster.sd.gligen_loader": [
+      "GLIGENLoader"
+    ],
+    "dinkster.sd.gligen_text_box_apply": [
+      "GLIGENTextBoxApply"
+    ],
+    "dinkster.sd.image_only_checkpoint_loader": [
+      "ImageOnlyCheckpointLoader"
+    ],
+    "dinkster.sd.image_only_checkpoint_save": [
+      "ImageOnlyCheckpointSave"
+    ],
+    "dinkster.sd.photo_maker_encode": [
+      "PhotoMakerEncode"
+    ],
+    "dinkster.sd.photo_maker_loader": [
+      "PhotoMakerLoader"
+    ],
+    "dinkster.sd.sd_4_x_upscale_conditioning": [
+      "SD_4XUpscale_Conditioning"
+    ],
+    "dinkster.sd.sv3_d_conditioning": [
+      "SV3D_Conditioning"
+    ],
+    "dinkster.sd.svd_img2vid_conditioning": [
+      "SVD_img2vid_Conditioning"
+    ],
+    "dinkster.sd.stable_cascade_empty_latent_image": [
+      "StableCascade_EmptyLatentImage"
+    ],
+    "dinkster.sd.stable_cascade_stage_b_conditioning": [
+      "StableCascade_StageB_Conditioning"
+    ],
+    "dinkster.sd.stable_cascade_stage_c_vae_encode": [
+      "StableCascade_StageC_VAEEncode"
+    ],
+    "dinkster.sd.stable_cascade_super_resolution_controlnet": [
+      "StableCascade_SuperResolutionControlnet"
+    ],
+    "dinkster.sd.stable_zero123_conditioning": [
+      "StableZero123_Conditioning"
+    ],
+    "dinkster.sd.stable_zero123_conditioning_batched": [
+      "StableZero123_Conditioning_Batched"
+    ],
+    "dinkster.sd.un_clip_checkpoint_loader": [
+      "unCLIPCheckpointLoader"
+    ],
+    "dinkster.sd.un_clip_conditioning": [
+      "unCLIPConditioning"
+    ],
+    "dinkster.seedvr.seed_vr2_conditioning": [
+      "seedvr2",
+      "upscale",
+      "conditioning",
+      "SeedVR2Conditioning"
+    ],
+    "dinkster.seedvr.seed_vr2_post_processing": [
+      "seedvr2",
+      "upscale",
+      "color correction",
+      "color match",
+      "postprocess",
+      "SeedVR2PostProcessing"
+    ],
+    "dinkster.seedvr.seed_vr2_preprocess": [
+      "seedvr2",
+      "upscale",
+      "video upscale",
+      "pad",
+      "preprocess",
+      "SeedVR2Preprocess"
+    ],
+    "dinkster.seedvr.seed_vr2_temporal_chunk": [
+      "seedvr2",
+      "split",
+      "chunk",
+      "temporal",
+      "video upscale",
+      "rebatch",
+      "SeedVR2TemporalChunk"
+    ],
+    "dinkster.seedvr.seed_vr2_temporal_merge": [
+      "seedvr2",
+      "merge",
+      "temporal",
+      "hann",
+      "crossfade",
+      "SeedVR2TemporalMerge"
+    ],
+    "dinkster.void.void_inpaint_conditioning": [
+      "VOIDInpaintConditioning"
+    ],
+    "dinkster.void.void_quadmask_preprocess": [
+      "VOIDQuadmaskPreprocess"
+    ],
+    "dinkster.void.void_sampler": [
+      "VOIDSampler"
+    ],
+    "dinkster.void.void_warped_noise": [
+      "VOIDWarpedNoise"
+    ],
+    "dinkster.void.void_warped_noise_source": [
+      "VOIDWarpedNoiseSource"
+    ],
+    "dinkster.wan.generate_tracks": [
+      "motion paths",
+      "camera movement",
+      "trajectory",
+      "GenerateTracks"
+    ],
+    "dinkster.wan.scail2_colored_mask": [
+      "SCAIL2ColoredMask"
+    ],
+    "dinkster.wan.wan22_fun_control_to_video": [
+      "Wan22FunControlToVideo"
+    ],
+    "dinkster.wan.wan22_image_to_video_latent": [
+      "Wan22ImageToVideoLatent"
+    ],
+    "dinkster.wan.wan_animate2_cache": [
+      "WanAnimate2Cache"
+    ],
+    "dinkster.wan.wan_animate2_to_video": [
+      "WanAnimate2ToVideo"
+    ],
+    "dinkster.wan.wan_animate_to_video": [
+      "WanAnimateToVideo"
+    ],
+    "dinkster.wan.wan_camera_embedding": [
+      "WanCameraEmbedding"
+    ],
+    "dinkster.wan.wan_camera_image_to_video": [
+      "WanCameraImageToVideo"
+    ],
+    "dinkster.wan.wan_context_windows_manual": [
+      "WanContextWindowsManual"
+    ],
+    "dinkster.wan.wan_dancer_encode_audio": [
+      "WanDancerEncodeAudio"
+    ],
+    "dinkster.wan.wan_dancer_pad_keyframes": [
+      "WanDancerPadKeyframes"
+    ],
+    "dinkster.wan.wan_dancer_pad_keyframes_list": [
+      "WanDancerPadKeyframesList"
+    ],
+    "dinkster.wan.wan_dancer_video": [
+      "WanDancerVideo"
+    ],
+    "dinkster.wan.wan_first_last_frame_to_video": [
+      "WanFirstLastFrameToVideo"
+    ],
+    "dinkster.wan.wan_fun_control_to_video": [
+      "WanFunControlToVideo"
+    ],
+    "dinkster.wan.wan_hu_mo_image_to_video": [
+      "WanHuMoImageToVideo"
+    ],
+    "dinkster.wan.wan_image_to_video": [
+      "WanImageToVideo"
+    ],
+    "dinkster.wan.wan_infinite_talk_to_video": [
+      "WanInfiniteTalkToVideo"
+    ],
+    "dinkster.wan.wan_move_concat_track": [
+      "WanMoveConcatTrack"
+    ],
+    "dinkster.wan.wan_move_track_to_video": [
+      "WanMoveTrackToVideo"
+    ],
+    "dinkster.wan.wan_move_tracks_from_coords": [
+      "WanMoveTracksFromCoords"
+    ],
+    "dinkster.wan.wan_move_visualize_tracks": [
+      "WanMoveVisualizeTracks"
+    ],
+    "dinkster.wan.wan_phantom_subject_to_video": [
+      "WanPhantomSubjectToVideo"
+    ],
+    "dinkster.wan.wan_scail_to_video": [
+      "WanSCAILToVideo"
+    ],
+    "dinkster.wan.wan_sound_image_to_video": [
+      "WanSoundImageToVideo"
+    ],
+    "dinkster.wan.wan_sound_image_to_video_extend": [
+      "WanSoundImageToVideoExtend"
+    ],
+    "dinkster.wan.wan_track_to_video": [
+      "motion tracking",
+      "trajectory video",
+      "point tracking",
+      "keypoint animation",
+      "WanTrackToVideo"
+    ],
+    "dinkster.wan.wan_uni3_c_controlnet_apply": [
+      "WanUni3CControlnetApply"
+    ],
+    "dinkster.wan.wan_vace_to_video": [
+      "video conditioning",
+      "video control",
+      "WanVaceToVideo"
+    ]
+  }
+}
