@@ -126,6 +126,27 @@ CLIP and VAE selectors. This does not change which GPUs the worker can see.
 Building or testing a pack does not submit it to the public registry.
 Pull requests, merge groups and forks cannot publish.
 
+For an explicitly authorized atomic publication, use
+`python -m scripts.publish_official_set` with `--release`, `--sources`, every
+`--base-manifest`, every `--pack-lock`, and a new `--output` directory. It
+prepares `set-manifest.json` and `proposed-set.txt` without network access or
+credentials. Build the wheels with `scripts.build_official_packs`, not a
+generic wheel builder. The selected engine must be indexed before publication;
+each member binds its exact commit and release manifest digest, and includes
+every engine-supported base, including `linux-cpu`.
+
+After qualification and review, the operator can pass `--publish`,
+`--allow-set` with the exact proposal, an existing durable `--journal`, and
+`DINKSTER_REGISTRY_TOKEN`. The atomic writer submits one multipart publish set
+and saves its receipt before polling. It confirms every candidate, public API
+binding, static wheel and static lock before marking the intent complete.
+Historical registry names outside the reviewed set remain available. All
+successful members activate automatically together; there is no manual hold
+after scanning. A rejected set, lost response or missing receipt leaves the
+intent blocked for operator reconciliation. Resume a saved receipt with the
+same inputs and a new output directory; resume never sends another POST.
+This command does not enable hosted submission or replace qualification.
+
 For a local rehearsal, run `uv run --no-sync python -m scripts.select_official_packs
 --before <full-base-sha>` to list release candidates. Changed wheel sources count
 even without a version bump so immutable-version checks still see them. A new
