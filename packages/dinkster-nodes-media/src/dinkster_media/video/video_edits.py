@@ -95,6 +95,93 @@ def frame_window(
     return float(start_frame / fps), float(frame_count / fps)
 
 
+TRIM_FIELDS = {
+    "start_time": "unit.start_time",
+    "duration": "unit.duration",
+    "start_frame": "unit.start_frame",
+    "frame_count": "unit.frame_count",
+    "last_duration": "last_duration",
+    "last_fps": "last_fps",
+}
+
+
+def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
+    return (
+        Choice(
+            "unit",
+            label=label,
+            options=(
+                Option(
+                    "time",
+                    rows=(
+                        Input(
+                            "start_time",
+                            _FLOAT,
+                            default=0.0,
+                            widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
+                            tooltip="Start time in seconds",
+                        ),
+                        Input(
+                            "duration",
+                            _FLOAT,
+                            default=0.0,
+                            widget=NumberWidget(min=0.0, step=0.01),
+                            tooltip="Duration in seconds, or 0 for the rest of the video",
+                        ),
+                    ),
+                ),
+                Option(
+                    "frames",
+                    # One field per line: "frame count" does not fit half a node's width.
+                    rows=(
+                        Input(
+                            "start_frame",
+                            _INT,
+                            default=0,
+                            widget=NumberWidget(min=0, max=10_000_000, step=1),
+                            tooltip="The first frame kept, counting from 0",
+                        ),
+                        Input(
+                            "frame_count",
+                            _INT,
+                            default=0,
+                            widget=NumberWidget(min=0, max=10_000_000, step=1),
+                            tooltip="Frames kept, or 0 for the rest of the video",
+                        ),
+                    ),
+                ),
+            ),
+            default="time",
+            # Switching the unit keeps the window, counted at the rate the last run saw.
+            on_edit=tuple(
+                Set(
+                    field,
+                    Formula(f"({value}) if previous(unit) != unit and unit == '{to}' else {field}"),
+                )
+                for to, field, value in (
+                    (
+                        "frames",
+                        "unit.start_frame",
+                        "max(0, round(unit.start_time * last_fps))",
+                    ),
+                    ("frames", "unit.frame_count", "round(unit.duration * last_fps)"),
+                    ("time", "unit.start_time", "unit.start_frame / last_fps"),
+                    ("time", "unit.duration", "unit.frame_count / last_fps"),
+                )
+            ),
+        ),
+        Input(
+            "strict_duration",
+            _BOOLEAN,
+            default=False,
+            widget=BooleanWidget(label_on="on", label_off="off"),
+            tooltip="Stop the run when the video is too short for the window.",
+        ),
+        State("last_duration", _FLOAT, part_of_run=False),
+        State("last_fps", _FLOAT, part_of_run=False),
+    )
+
+
 class TrimVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -122,90 +209,10 @@ class TrimVideo(Node):
                         "TRIM",
                         {"unfolded": True, "fromInputs": True},
                         reads={"video": "video"},
-                        writes={
-                            "start_time": "unit.start_time",
-                            "duration": "unit.duration",
-                            "start_frame": "unit.start_frame",
-                            "frame_count": "unit.frame_count",
-                            "last_duration": "last_duration",
-                            "last_fps": "last_fps",
-                        },
+                        writes=TRIM_FIELDS,
                     ),
                 ),
-                Choice(
-                    "unit",
-                    options=(
-                        Option(
-                            "time",
-                            rows=(
-                                Input(
-                                    "start_time",
-                                    _FLOAT,
-                                    default=0.0,
-                                    widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
-                                    tooltip="Start time in seconds",
-                                ),
-                                Input(
-                                    "duration",
-                                    _FLOAT,
-                                    default=0.0,
-                                    widget=NumberWidget(min=0.0, step=0.01),
-                                    tooltip="Duration in seconds, or 0 for the rest of the video",
-                                ),
-                            ),
-                        ),
-                        Option(
-                            "frames",
-                            # One field per line: "frame count" does not fit half a node's width.
-                            rows=(
-                                Input(
-                                    "start_frame",
-                                    _INT,
-                                    default=0,
-                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
-                                    tooltip="The first frame kept, counting from 0",
-                                ),
-                                Input(
-                                    "frame_count",
-                                    _INT,
-                                    default=0,
-                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
-                                    tooltip="Frames kept, or 0 for the rest of the video",
-                                ),
-                            ),
-                        ),
-                    ),
-                    default="time",
-                    # Switching the unit keeps the window, counted at the rate the last run saw.
-                    on_edit=tuple(
-                        Set(
-                            field,
-                            Formula(
-                                f"({value}) if previous(unit) != unit and unit == '{to}' "
-                                f"else {field}"
-                            ),
-                        )
-                        for to, field, value in (
-                            (
-                                "frames",
-                                "unit.start_frame",
-                                "max(0, round(unit.start_time * last_fps))",
-                            ),
-                            ("frames", "unit.frame_count", "round(unit.duration * last_fps)"),
-                            ("time", "unit.start_time", "unit.start_frame / last_fps"),
-                            ("time", "unit.duration", "unit.frame_count / last_fps"),
-                        )
-                    ),
-                ),
-                Input(
-                    "strict_duration",
-                    _BOOLEAN,
-                    default=False,
-                    widget=BooleanWidget(label_on="on", label_off="off"),
-                    tooltip="Stop the run when the video is too short for the window.",
-                ),
-                State("last_duration", _FLOAT, part_of_run=False),
-                State("last_fps", _FLOAT, part_of_run=False),
+                *trim_controls(),
                 Output("video", _VIDEO, preview=True),
             ),
         )
@@ -215,15 +222,18 @@ class TrimVideo(Node):
     def execute(
         cls, *, video: object, unit: Record, strict_duration: bool = False
     ) -> Mapping[str, object]:
-        if unit.key != "frames":
-            return cls.outputs(
-                video=_trim_video(
-                    video,
-                    float(cast(float, unit.get("start_time", 0.0))),
-                    float(cast(float, unit.get("duration", 0.0))),
-                    strict_duration,
-                )
-            )
+        return cls.outputs(video=trim_video(video, unit, strict_duration))
+
+
+def trim_video(video: object, unit: Record, strict_duration: bool) -> dict[str, object]:
+    if unit.key != "frames":
+        return _trim_video(
+            video,
+            float(cast(float, unit.get("start_time", 0.0))),
+            float(cast(float, unit.get("duration", 0.0))),
+            strict_duration,
+        )
+    else:
         value = bind_video_value(video, resolver_from_env())
         facts = effective_video_facts(value)
         fps = cast("Fraction | None", facts["fps"])
@@ -238,7 +248,7 @@ class TrimVideo(Node):
             Fraction(fps),
             strict_duration,
         )
-        return cls.outputs(video=_trim_video(value, start_time, length, strict_duration))
+        return _trim_video(value, start_time, length, strict_duration)
 
 
 def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:

@@ -156,6 +156,9 @@
     "dinkster.video.load_video": {
       "displayName": "Load Video"
     },
+    "dinkster.video.load_video_preview": {
+      "displayName": "Load Video (Preview)"
+    },
     "dinkster.video.optical_flow_loader": {
       "displayName": "Load Optical Flow Model"
     },

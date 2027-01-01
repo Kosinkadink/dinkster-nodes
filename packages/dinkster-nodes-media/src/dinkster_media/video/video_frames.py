@@ -146,7 +146,25 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
+SELECTION_FIELDS = (
+    "pick",
+    "pick.nth",
+    "pick.count",
+    "pick.seed",
+    "fps",
+    "width",
+    "height",
+    "fit_to",
+    "fit_to.size_multiple",
+    "fit_to.frame_step",
+    "fit_to.frame_extra",
+)
+FRAME_PARAMS: dict[str, Any] = {"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}}
+
+
+def window_rows(
+    source: str, *, edited: bool = False
+) -> tuple[Section | Input | Choice | Editor, ...]:
     multiple = (
         "fit_to.size_multiple if fit_to == 'custom' else "
         + "".join(
@@ -162,91 +180,106 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
         f"floor((height if height > 0 else height({source}) * width / width({source}) "
         f"if width > 0 else height({source})) / ({multiple}) + 0.5) * ({multiple})"
     )
-    return (
-        Section(
-            "window",
-            label="Window",
-            rows=(
-                Input(
-                    "start_frame",
-                    _INT,
-                    default=0,
-                    label="start frame",
-                    automatic=Formula("0"),
-                    widget=NumberWidget(min=0, step=1),
+    window = (
+        Input(
+            "start_frame",
+            _INT,
+            default=0,
+            label="start frame",
+            automatic=Formula("0"),
+            widget=NumberWidget(min=0, step=1),
+        ),
+        Input(
+            "frame_count",
+            _INT,
+            default=0,
+            label="frame count",
+            automatic_fallback_safe=True,
+            automatic=Formula(
+                f"ceil(max(0, ceil(frames({source}) * "
+                f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
+                "(pick.nth if pick == 'every-nth' else 1))"
+            ),
+            widget=NumberWidget(min=0, step=1),
+        ),
+    )
+    selection = (
+        Choice(
+            "pick",
+            default="every-frame",
+            shared=(Input("count", _INT, default=1, widget=NumberWidget(min=1, step=1)),),
+            options=(
+                Option("every-frame", label="every frame"),
+                Option(
+                    "every-nth",
+                    label="every nth",
+                    rows=(Input("nth", _INT, default=2, widget=NumberWidget(min=1, step=1)),),
                 ),
-                Input(
-                    "frame_count",
-                    _INT,
-                    default=0,
-                    label="frame count",
-                    automatic_fallback_safe=True,
-                    automatic=Formula(
-                        f"ceil(max(0, ceil(frames({source}) * "
-                        f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
-                        "(pick.nth if pick == 'every-nth' else 1))"
-                    ),
-                    widget=NumberWidget(min=0, step=1),
-                ),
-                Choice(
-                    "pick",
-                    default="every-frame",
-                    shared=(Input("count", _INT, default=1, widget=NumberWidget(min=1, step=1)),),
-                    options=(
-                        Option("every-frame", label="every frame"),
-                        Option(
-                            "every-nth",
-                            label="every nth",
-                            rows=(
-                                Input("nth", _INT, default=2, widget=NumberWidget(min=1, step=1)),
-                            ),
-                        ),
-                        Option("evenly-spaced", label="evenly spaced", rows=(Use("count"),)),
-                        Option(
-                            "random",
-                            rows=(
-                                Use("count"),
-                                Input(
-                                    "seed",
-                                    _INT,
-                                    default=0,
-                                    seed=True,
-                                    widget=NumberWidget(min=0, max=4294967295, step=1),
-                                ),
-                            ),
+                Option("evenly-spaced", label="evenly spaced", rows=(Use("count"),)),
+                Option(
+                    "random",
+                    rows=(
+                        Use("count"),
+                        Input(
+                            "seed",
+                            _INT,
+                            default=0,
+                            seed=True,
+                            widget=NumberWidget(min=0, max=4294967295, step=1),
                         ),
                     ),
-                ),
-                Input(
-                    "fps",
-                    _FLOAT,
-                    default=0.0,
-                    automatic=Formula(f"fps({source})"),
-                    automatic_fallback_safe=True,
-                    widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
-                ),
-                *(
-                    Input(
-                        side,
-                        _INT,
-                        default=0,
-                        # Saved files omit a source-sized side. A wire has no file
-                        # facts at admission, so its omitted side already used zero.
-                        automatic=Formula(f"0 if linked({source}) else {side}({source})"),
-                        automatic_fallback_safe=True,
-                        widget=NumberWidget(
-                            min=0,
-                            max=16384,
-                            step=1,
-                            special={0: "auto"},
-                            chain=NumberChain(("width", "height"), "follow_picture"),
-                            auto_value=Formula(fitted),
-                        ),
-                    )
-                    for side, fitted in (("width", fitted_width), ("height", fitted_height))
                 ),
             ),
         ),
+        *(
+            (
+                Input(
+                    "max_output_frames",
+                    _INT,
+                    label="Max output frames",
+                    default=0,
+                    required=False,
+                    widget=NumberWidget(min=0, step=1, special={0: "unlimited"}),
+                ),
+            )
+            if edited
+            else ()
+        ),
+        Input(
+            "fps",
+            _FLOAT,
+            default=0.0,
+            # Match a wired edit: a positive rate requests timestamp
+            # resampling even when it equals the file's nominal rate.
+            automatic=Formula("0" if edited else f"fps({source})"),
+            automatic_fallback_safe=True,
+            widget=NumberWidget(min=0.0, max=1000.0, step=0.01, special={0: "source"})
+            if edited
+            else NumberWidget(min=0.0, max=1000.0, step=0.01),
+        ),
+        *(
+            Input(
+                side,
+                _INT,
+                default=0,
+                # Saved files omit a source-sized side. A wire has no file
+                # facts at admission, so its omitted side already used zero.
+                automatic=Formula(f"0 if linked({source}) else {side}({source})"),
+                automatic_fallback_safe=True,
+                widget=NumberWidget(
+                    min=0,
+                    max=16384,
+                    step=1,
+                    special={0: "auto"},
+                    chain=NumberChain(("width", "height"), "follow_picture"),
+                    auto_value=Formula(fitted),
+                ),
+            )
+            for side, fitted in (("width", fitted_width), ("height", fitted_height))
+        ),
+    )
+    return (
+        *(selection if edited else (Section("window", label="Window", rows=window + selection),)),
         *fit_rows(),
         Input(
             "method",
@@ -260,45 +293,40 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
             ),
             disabled_reason="The picture size is unchanged.",
         ),
-        Editor(
-            "picture",
-            CustomWidgetDescriptor(
-                "VIDEO_FRAMES",
-                params={"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}},
-                reads={
-                    "video": source,
-                    **{
-                        name: name
-                        for name in (
-                            "start_frame",
-                            "frame_count",
-                            "pick",
-                            "pick.nth",
-                            "pick.count",
-                            "pick.seed",
-                            "fps",
-                            "width",
-                            "height",
-                            "fit_to",
-                            "fit_to.size_multiple",
-                            "fit_to.frame_step",
-                            "fit_to.frame_extra",
-                        )
-                    },
-                },
-            ),
+        *(
+            (
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "VIDEO_FRAMES",
+                        params=FRAME_PARAMS,
+                        reads={
+                            "video": source,
+                            **{
+                                name: name
+                                for name in ("start_frame", "frame_count", *SELECTION_FIELDS)
+                            },
+                        },
+                    ),
+                ),
+            )
+            if not edited
+            else ()
         ),
     )
 
 
-def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> dict[str, Formula]:
+    count = "cut_frames" if edited else f"frames({source})"
+    whole_rate = f"fps({source}) if frames == 'off' else " if edited else ""
+    whole_count = f"{count} if frames == 'off' else " if edited else ""
     rate = f"({prefix}fps if {prefix}fps > 0 else fps({source}))"
     window = (
         f"(min(available_frames, {prefix}frame_count) "
         f"if {prefix}frame_count > 0 else available_frames)"
     )
     remaining = (
-        f"max(0, ceil(frames({source}) * "
+        f"max(0, ceil({count} * "
         f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
         f"- {prefix}start_frame)"
     )
@@ -313,6 +341,16 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         f"if {prefix}frame_count > 0 else "
         f"min(available_frames, {prefix}pick.count)"
     )
+    if edited:
+        window = "available_frames"
+        remaining = f"ceil({count} * {rate} / fps({source}))"
+        limit = f"{prefix}max_output_frames"
+        selected = (
+            f"min({limit} if {limit} > 0 else available_frames, "
+            f"available_frames if {prefix}pick == 'every-frame' else "
+            f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
+            f"min(available_frames, {prefix}pick.count))"
+        )
     step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
     for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
         step = f"({rule_step} if {prefix}fit_to == '{name}' else {step})"
@@ -321,19 +359,19 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
         "selected_fps": Formula(
-            f"{rate} if {prefix}pick == 'every-frame' else "
+            f"{whole_rate}{rate} if {prefix}pick == 'every-frame' else "
             f"{rate} / {prefix}pick.nth if {prefix}pick == 'every-nth' "
             f"else {rate} * selected_frames / {window}"
         ),
         "fit_step": Formula(step),
         "fit_extra": Formula(extra),
         "fitted_frame_count": Formula(
-            "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
+            whole_count + "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
         ),
     }
 
 
-def frame_outputs() -> tuple[Choice | Output, ...]:
+def frame_outputs(*, edited: bool = False) -> tuple[Choice | Output, ...]:
     return (
         Choice(
             "load_as",
@@ -355,7 +393,7 @@ def frame_outputs() -> tuple[Choice | Output, ...]:
             "images",
             TypeExpr.concrete(IMAGE_TYPE),
             optional=True,
-            visible=Formula("load_as == 'images'"),
+            visible=Formula("load_as != 'latent'" if edited else "load_as == 'images'"),
             preserve_precision=False,
         ),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),
