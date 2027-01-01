@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import cast
+from typing import Self, cast
 
 import numpy as np
 import pytest
@@ -148,7 +148,7 @@ class FakeGateway:
         self._runner: web.AppRunner | None = None
         self.base_url = ""
 
-    async def __aenter__(self) -> FakeGateway:
+    async def __aenter__(self) -> Self:
         @web.middleware
         async def record(
             request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -640,6 +640,69 @@ def test_service_switch_preserves_both_catalog_caches_without_epoch_conflicts(
     asyncio.run(scenario())
 
 
+def test_partner_metadata_uses_announced_snapshot_during_refresh_and_outage(tmp_path: Path) -> None:
+    schema = remote_schema()
+
+    def document(epoch: int, generation: bool) -> dict[str, object]:
+        payload = catalog_payload(schema, epoch=epoch)
+        nodes = cast(dict[str, dict[str, object]], payload["nodes"])
+        versions = cast(dict[str, dict[str, object]], nodes[schema.node_type]["schemaVersions"])
+        versions["1"]["partner"] = {
+            "version": 1,
+            "generation": generation,
+            "selectors": [],
+            "presence": ["source"],
+            "nativeAssetInputs": {"source": IMAGE_TYPE},
+            "unit": "image",
+        }
+        return payload
+
+    async def scenario() -> None:
+        cache = tmp_path / "catalog.json"
+        async with FakeGateway() as gateway:
+            gateway.recording = {"catalog": document(1, True)}
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, cache, token="")
+            )
+            announced = runtime.snapshot.partner_catalog()
+            announced_nodes = cast(dict[str, dict[str, object]], announced["nodes"])
+            assert announced["epoch"] == 1
+            assert announced_nodes[schema.node_type]["schema"] == schema_to_wire(
+                schema, wire_version=2
+            )
+            assert announced_nodes[schema.node_type]["signature"] == schema_signature(schema)
+            assert (
+                cast(dict[str, object], announced_nodes[schema.node_type]["partner"])["generation"]
+                is True
+            )
+            gateway.replace_catalog(schema)
+            gateway.recording = {"catalog": document(2, False)}
+            await asyncio.wait_for(runtime.wait_for_schema_reload(), 2)
+            assert runtime.snapshot.partner_catalog() == announced
+            replacement = runtime.catalog.snapshot.partner_catalog()
+            assert replacement["epoch"] == 2 and replacement != announced
+            replacement_nodes = cast(dict[str, dict[str, object]], replacement["nodes"])
+            assert (
+                cast(dict[str, object], replacement_nodes[schema.node_type]["partner"])[
+                    "generation"
+                ]
+                is False
+            )
+            assert (
+                runtime.catalog.snapshot.schemas[0].signature
+                == runtime.snapshot.schemas[0].signature
+            )
+            gateway.catalog_status = 503
+            fallback = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, cache, token="")
+            )
+            assert fallback.snapshot.partner_catalog() == replacement
+            cast(dict[str, object], replacement["nodes"]).clear()
+            assert fallback.snapshot.partner_catalog() != replacement
+
+    asyncio.run(scenario())
+
+
 def test_catalog_cache_degrades_startup_and_epoch_reload_uses_etags(tmp_path: Path) -> None:
     async def scenario() -> None:
         cache = tmp_path / "catalog.json"
@@ -940,7 +1003,7 @@ def test_upload_submit_poll_preview_and_verified_vault_round_trip(
                 },
                 "routing": {"mode": "pooled"},
                 "resultDelivery": "client",
-                "waitSeconds": 30,
+                "waitSeconds": 0,
             }
             output = result["image"]
             assert isinstance(output, AssetRef)
@@ -1176,14 +1239,6 @@ def test_logged_out_invocation_fails_before_gateway_submission(
 @dataclass(frozen=True)
 class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
-
-
-@dataclass(frozen=True)
-class PartnerContext(ExecutionContext):
-    partner_operation: (
-        Callable[[str, Mapping[str, object], bytes], Awaitable[tuple[dict[str, object], bytes]]]
-        | None
-    ) = None
 
 
 @pytest.mark.parametrize("seed", [0, 37])
@@ -1627,7 +1682,7 @@ def test_rotated_structured_credentials_stop_network_activity(
                     )
                     await asyncio.wait_for(reached.wait(), 2)
                     task.cancel()
-                    with pytest.raises(asyncio.CancelledError):
+                    with pytest.raises(GatewayError, match="cancellation is unconfirmed"):
                         await task
                 else:
                     with pytest.raises(GatewayError, match="not a bearer token") as error:
@@ -1678,15 +1733,15 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
             }
             refused = False
 
-            async def operation(
-                name: str,
+            async def partner_operation(
+                operation: str,
                 document: Mapping[str, object],
                 payload: bytes = b"",
             ) -> tuple[dict[str, object], bytes]:
                 assert document["gateway"] == gateway.base_url and payload == b""
                 if refused:
                     raise RuntimeError("synthetic-engine-private-canary")
-                if name == "submit":
+                if operation == "submit":
                     return {
                         "job": {
                             "jobId": "engine-job",
@@ -1694,11 +1749,11 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
                             "outputs": {"image": descriptor},
                         }
                     }, b""
-                assert name == "read" and document["digest"] == digest
+                assert operation == "read" and document["digest"] == digest
                 offset = cast(int, document["offset"])
                 return {"size": len(data)}, data[offset : offset + 1024 * 1024]
 
-            context = PartnerContext("native", None, partner_operation=operation)
+            context = ExecutionContext("native", None, partner_operation=partner_operation)
             with use_execution_context(context):
                 result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "bound"})
                 assert cast(AssetRef, result["image"]).read_bytes() == data
@@ -1842,6 +1897,64 @@ def test_execution_context_cancellation_deletes_the_remote_job(
             with pytest.raises(RuntimeError, match="cancelled by the client"):
                 await task
             await asyncio.wait_for(gateway.cancelled.wait(), 1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "state,receipt_job_id",
+    [("cancelled", "original"), ("completed", "original"), ("cancelled", "unrelated")],
+)
+def test_cancellation_before_submission_response_deletes_the_accepted_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, receipt_job_id: str
+) -> None:
+    async def scenario() -> None:
+        accepted, deliver = asyncio.Event(), asyncio.Event()
+        deleting, settle = asyncio.Event(), asyncio.Event()
+
+        class DelayedGateway(FakeGateway):
+            deletes = 0
+
+            async def _submit(self, request: web.Request) -> web.Response:
+                response = await super()._submit(request)
+                accepted.set()
+                await deliver.wait()
+                return response
+
+            async def _cancel(self, request: web.Request) -> web.Response:
+                self.deletes += 1
+                deleting.set()
+                await settle.wait()
+                await super()._cancel(request)
+                identifier = (
+                    request.match_info["job_id"] if receipt_job_id == "original" else receipt_job_id
+                )
+                return web.json_response({"jobId": identifier, "state": state})
+
+        async with DelayedGateway() as gateway:
+            gateway.run_forever = True
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json")
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            task = asyncio.create_task(
+                runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "cancel before receipt"})
+            )
+            await asyncio.wait_for(accepted.wait(), 1)
+            task.cancel()
+            deliver.set()
+            await asyncio.wait_for(deleting.wait(), 1)
+            task.cancel()
+            settle.set()
+            if state == "cancelled" and receipt_job_id == "original":
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(GatewayError, match="cancellation is unconfirmed"):
+                    await task
+            assert gateway.cancelled.is_set()
+            assert gateway.deletes == 1
+            assert len(gateway.submissions) == 1
 
     asyncio.run(scenario())
 

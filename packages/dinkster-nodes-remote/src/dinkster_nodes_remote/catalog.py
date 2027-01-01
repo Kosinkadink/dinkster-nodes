@@ -46,6 +46,22 @@ class CatalogSnapshot:
     def empty(cls) -> CatalogSnapshot:
         return cls(0, _GATEWAY_SCHEMA_WIRE, (), {})
 
+    def partner_catalog(self) -> dict[str, object]:
+        """Carry policy and signed schemas from this exact announced snapshot.
+
+        Refresh replaces CatalogClient.snapshot, never this runtime's snapshot.
+        Metadata-only changes therefore follow the existing atomic reload path.
+        The host validates policy and installed provenance independently.
+        """
+        nodes = _mapping(self.payload.get("nodes", {}), "catalog nodes")
+        selected: dict[str, object] = {}
+        for remote in self.schemas:
+            schema = remote.schema
+            entry = _mapping(nodes[schema.node_type], "catalog node")
+            versions = _mapping(entry["schemaVersions"], "schemaVersions")
+            selected[schema.node_type] = versions[str(schema.version)]
+        return json.loads(json.dumps({"epoch": self.epoch, "nodes": selected}, allow_nan=False))
+
 
 def _mapping(value: object, subject: str) -> Mapping[str, object]:
     if not isinstance(value, Mapping):
