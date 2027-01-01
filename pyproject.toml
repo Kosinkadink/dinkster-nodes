@@ -17,10 +17,10 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
 torchvision = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
-dinkster = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "c10c90d2b9816ab6dc4ddb72e7c47001616cd91b" }
-dinkster-api = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "c10c90d2b9816ab6dc4ddb72e7c47001616cd91b", subdirectory = "packages/dinkster-api" }
-dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "c10c90d2b9816ab6dc4ddb72e7c47001616cd91b", subdirectory = "packages/dinkster-engine" }
-dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "c10c90d2b9816ab6dc4ddb72e7c47001616cd91b", subdirectory = "packages/dinkster-supervisor" }
+dinkster = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "0588d0dab53300fc68c4529e13add9bc71c16eaa" }
+dinkster-api = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "0588d0dab53300fc68c4529e13add9bc71c16eaa", subdirectory = "packages/dinkster-api" }
+dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "0588d0dab53300fc68c4529e13add9bc71c16eaa", subdirectory = "packages/dinkster-engine" }
+dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "0588d0dab53300fc68c4529e13add9bc71c16eaa", subdirectory = "packages/dinkster-supervisor" }
 
 # Registry publication requires an indexed engine release, not just wheels.
 [tool.dinkster.published]
