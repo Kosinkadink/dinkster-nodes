@@ -4,8 +4,9 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, Never, cast
 
 import numpy as np
 import pytest
@@ -26,6 +27,12 @@ def _outputs(batch: int, height: int, width: int) -> tuple[np.ndarray, ...]:
     )
 
 
+def _renderer_unavailable(reason: str) -> Never:
+    if sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 def _run_angle_renderer_or_skip(
     request: Path,
     expected_shape: tuple[int, int, int, int],
@@ -34,7 +41,7 @@ def _run_angle_renderer_or_skip(
         return glsl_module._run_isolated_renderer(request, expected_shape)
     except RuntimeError as exc:
         if str(exc).startswith("GLSL shader execution is unavailable:"):
-            pytest.skip(str(exc))
+            _renderer_unavailable(str(exc))
         raise
 
 
@@ -175,7 +182,7 @@ def test_parent_reads_from_validated_descriptor_when_output_path_is_replaced(
 def test_angle_child_renders_mrt_multipass_and_typed_uniforms(tmp_path: Path) -> None:
     missing = [name for name in ("comfy_angle", "OpenGL") if importlib.util.find_spec(name) is None]
     if missing:
-        pytest.skip(f"ANGLE dependencies unavailable: {', '.join(missing)}")
+        _renderer_unavailable(f"ANGLE dependencies unavailable: {', '.join(missing)}")
     source = """#version 300 es
 #pragma passes 2
 precision highp float;
@@ -233,7 +240,7 @@ void main() {
 def test_angle_child_expands_single_channel_images_to_grayscale(tmp_path: Path) -> None:
     missing = [name for name in ("comfy_angle", "OpenGL") if importlib.util.find_spec(name) is None]
     if missing:
-        pytest.skip(f"ANGLE dependencies unavailable: {', '.join(missing)}")
+        _renderer_unavailable(f"ANGLE dependencies unavailable: {', '.join(missing)}")
     grayscale = np.asarray([[[[0.1], [0.7]]]], dtype=np.float32)
     request = glsl_module._write_request(
         tmp_path,
