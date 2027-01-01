@@ -395,6 +395,7 @@ class DualModelGuider(Node):
                 disable_pbar: bool = False,
                 seed: Any = None,
                 latent_shapes: Any = None,
+                noise_generator: Any = None,
             ) -> Any:
                 self.uncond_inner = None
                 self.uncond_loaded: list[Any] = []
@@ -421,6 +422,7 @@ class DualModelGuider(Node):
                         disable_pbar,
                         seed,
                         latent_shapes=latent_shapes,
+                        noise_generator=noise_generator,
                     )
                 finally:
                     if self.uncond_inner is not None:
@@ -442,6 +444,7 @@ class DualModelGuider(Node):
                 disable_pbar: bool,
                 seed: Any,
                 latent_shapes: Any = None,
+                noise_generator: Any = None,
             ) -> Any:
                 if self.uncond_inner is not None:
                     negative_latent = latent_image
@@ -469,6 +472,7 @@ class DualModelGuider(Node):
                     disable_pbar,
                     seed,
                     latent_shapes=latent_shapes,
+                    noise_generator=noise_generator,
                 )
 
             def predict_noise(

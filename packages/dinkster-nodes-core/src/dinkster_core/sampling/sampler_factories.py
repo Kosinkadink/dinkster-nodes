@@ -30,12 +30,16 @@ _CATEGORY = "model/sampling/samplers"
 
 
 def _ab3_choices() -> tuple[str, ...]:
-    # AB3 landed on the development line, not the later stable release branches.
+    # AB3 shipped in 0.1.22 after an earlier run on the 0.1.19 development line.
     # Registration must not import inference or Torch, even on a native worker.
     try:
-        release, _, build = version("dinkster-inference").partition(".dev")
+        public = version("dinkster-inference").partition("+")[0]
     except PackageNotFoundError:
         return ()
+    parts = public.split(".")
+    if all(part.isdecimal() for part in parts) and tuple(map(int, parts)) >= (0, 1, 22):
+        return ("ab3",)
+    release, _, build = public.partition(".dev")
     if release == "0.1.19" and build.isdecimal() and int(build) >= 6365:
         return ("ab3",)
     return ()
