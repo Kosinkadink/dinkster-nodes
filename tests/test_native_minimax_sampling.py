@@ -718,7 +718,10 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                     denoise=1.0,
                 )["LATENT"]
 
-    assert sample(base) == latent
+    # A sampled latent also carries the seed of its sampling.
+    assert isinstance(latent, dict)
+    sampled = {**latent, "sampling_noise_seed": 42}
+    assert sample(base) == sampled
     assert opened == [(0, 32)]
     calls.clear()
     with (
@@ -726,9 +729,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         pytest.raises(RuntimeError, match="sampling cancelled"),
     ):
         sample(windowed)
-    assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
-    assert sample(base, cfg=3.0, negative=None) == latent
-    assert sample(apply_model_preferences(base, strategy="sequence")) == latent
+    assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == sampled
+    assert sample(base, cfg=3.0, negative=None) == sampled
+    assert sample(apply_model_preferences(base, strategy="sequence")) == sampled
     rows = {
         item.display_name: item.bytes_by_residency for item in resident.default_pool().details()
     }
@@ -736,13 +739,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert rows["Text encoder: encoder"] == {"ram": 90, "vram:cuda:0": 13}
     assert resident.default_pool().footprint("vram:cuda:0") == 0
     kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
-    assert sample(kitchen["MODEL"]) == latent
-    assert sample(single["MODEL"]) == latent
+    assert sample(kitchen["MODEL"]) == sampled
+    assert sample(single["MODEL"]) == sampled
     with monkeypatch.context() as disabled:
         disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
         ignored = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
         assert ignored["MODEL"] is base
-    assert sample(base, cfg=1.0000005) == latent
+    assert sample(base, cfg=1.0000005) == sampled
     assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
     assert opened == [(0, 32), (1, 10)]
@@ -912,7 +915,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         tokenizer=assets["tokenizer"],
     )["MODEL"]
     assert isinstance(renewed, native._Model)
-    assert sample(renewed) == latent
+    assert sample(renewed) == sampled
     assert loads == [1]
     replaced = replace(renewed, weights=replace(assets["model"], binding="replacement"))
     assert replaced._dinkster_reservation_plan[0] != renewed._dinkster_reservation_plan[0]

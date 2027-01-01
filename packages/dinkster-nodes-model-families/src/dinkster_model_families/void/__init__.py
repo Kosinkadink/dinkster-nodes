@@ -3,6 +3,7 @@
 from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     NOISE_TYPE,
+    OPTICAL_FLOW_TYPE,
     SAMPLER_TYPE,
     VAE_TYPE,
     TypeRegistry,
@@ -39,8 +40,11 @@ def register_types(registry: TypeRegistry) -> None:
         register_conditioning_type(registry, resident_table=default_pool())
     for type_id in (NOISE_TYPE, SAMPLER_TYPE):
         register_sampling_type(registry, type_id)
-    if VAE_TYPE not in registry:
-        register_resident_type(registry, VAE_TYPE, table=default_pool(), meta=comfy_resident_meta)
+    for type_id in (VAE_TYPE, OPTICAL_FLOW_TYPE):
+        if type_id not in registry:
+            register_resident_type(
+                registry, type_id, table=default_pool(), meta=comfy_resident_meta
+            )
 
 
 __all__ = ["NODES", "register_types"]
