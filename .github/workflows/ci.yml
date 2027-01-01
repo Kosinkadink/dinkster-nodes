@@ -351,7 +351,7 @@ jobs:
       - name: Configure the full Linux registry admission jail
         run: bash scripts/setup_probe_jail.sh
       - name: Install the CPU software shader renderer
-        if: contains(matrix.packs, '"dinkster-image"')
+        if: contains(fromJSON(matrix.packs), 'dinkster-media')
         run: |
           sudo apt-get update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
