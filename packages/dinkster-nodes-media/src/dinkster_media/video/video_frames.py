@@ -146,7 +146,30 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
+FRAME_FIELDS = (
+    "start_frame",
+    "frame_count",
+    "pick",
+    "pick.nth",
+    "pick.count",
+    "pick.seed",
+    "fps",
+    "width",
+    "height",
+    "fit_to",
+    "fit_to.size_multiple",
+    "fit_to.frame_step",
+    "fit_to.frame_extra",
+)
+FRAME_PARAMS: dict[str, Any] = {"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}}
+
+
+def window_rows(
+    source: str, *, cut_frames: Formula | None = None
+) -> tuple[Section | Input | Choice | Editor, ...]:
+    edited = cut_frames is not None
+    count = f"({cut_frames.text})" if cut_frames else f"frames({source})"
+    defer_size = f"linked({source})" + (" or (known(crop) and crop == 'on')" if edited else "")
     multiple = (
         "fit_to.size_multiple if fit_to == 'custom' else "
         + "".join(
@@ -165,7 +188,7 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
     return (
         Section(
             "window",
-            label="Window",
+            label="Sampling" if edited else "Window",
             rows=(
                 Input(
                     "start_frame",
@@ -182,7 +205,7 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                     label="frame count",
                     automatic_fallback_safe=True,
                     automatic=Formula(
-                        f"ceil(max(0, ceil(frames({source}) * "
+                        f"ceil(max(0, ceil({count} * "
                         f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
                         "(pick.nth if pick == 'every-nth' else 1))"
                     ),
@@ -221,9 +244,21 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                     "fps",
                     _FLOAT,
                     default=0.0,
-                    automatic=Formula(f"fps({source})"),
+                    # Match a wired edit: a positive rate requests timestamp
+                    # resampling even when it equals the file's nominal rate.
+                    automatic=Formula(
+                        (
+                            "0 if (known(trim) and trim == 'on') or "
+                            "(known(crop) and crop == 'on') else "
+                            if edited
+                            else ""
+                        )
+                        + f"fps({source})"
+                    ),
                     automatic_fallback_safe=True,
-                    widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
+                    widget=NumberWidget(min=0.0, max=1000.0, step=0.01, special={0: "source"})
+                    if edited
+                    else NumberWidget(min=0.0, max=1000.0, step=0.01),
                 ),
                 *(
                     Input(
@@ -232,7 +267,7 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                         default=0,
                         # Saved files omit a source-sized side. A wire has no file
                         # facts at admission, so its omitted side already used zero.
-                        automatic=Formula(f"0 if linked({source}) else {side}({source})"),
+                        automatic=Formula(f"0 if {defer_size} else {side}({source})"),
                         automatic_fallback_safe=True,
                         widget=NumberWidget(
                             min=0,
@@ -240,7 +275,10 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                             step=1,
                             special={0: "auto"},
                             chain=NumberChain(("width", "height"), "follow_picture"),
-                            auto_value=Formula(fitted),
+                            auto_value=Formula(
+                                ("0 if known(crop) and crop == 'on' else " if edited else "")
+                                + fitted
+                            ),
                         ),
                     )
                     for side, fitted in (("width", fitted_width), ("height", fitted_height))
@@ -254,51 +292,41 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
             default="lanczos",
             widget=ComboWidget((*RESIZE_METHODS, "bicubic (ffmpeg)")),
             disabled=Formula(
-                f"width({source}) > 0 and height({source}) > 0 and "
+                ("not (known(crop) and crop == 'on') and " if edited else "")
+                + f"width({source}) > 0 and height({source}) > 0 and "
                 f"width({source}) == {fitted_width} and "
                 f"height({source}) == {fitted_height}"
             ),
             disabled_reason="The picture size is unchanged.",
         ),
-        Editor(
-            "picture",
-            CustomWidgetDescriptor(
-                "VIDEO_FRAMES",
-                params={"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}},
-                reads={
-                    "video": source,
-                    **{
-                        name: name
-                        for name in (
-                            "start_frame",
-                            "frame_count",
-                            "pick",
-                            "pick.nth",
-                            "pick.count",
-                            "pick.seed",
-                            "fps",
-                            "width",
-                            "height",
-                            "fit_to",
-                            "fit_to.size_multiple",
-                            "fit_to.frame_step",
-                            "fit_to.frame_extra",
-                        )
-                    },
-                },
-            ),
+        *(
+            (
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "VIDEO_FRAMES",
+                        params=FRAME_PARAMS,
+                        reads={"video": source, **{name: name for name in FRAME_FIELDS}},
+                    ),
+                ),
+            )
+            if not edited
+            else ()
         ),
     )
 
 
-def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> dict[str, Formula]:
+    count = "cut_frames" if edited else f"frames({source})"
+    whole_rate = f"fps({source}) if frames == 'off' else " if edited else ""
+    whole_count = f"{count} if frames == 'off' else " if edited else ""
     rate = f"({prefix}fps if {prefix}fps > 0 else fps({source}))"
     window = (
         f"(min(available_frames, {prefix}frame_count) "
         f"if {prefix}frame_count > 0 else available_frames)"
     )
     remaining = (
-        f"max(0, ceil(frames({source}) * "
+        f"max(0, ceil({count} * "
         f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
         f"- {prefix}start_frame)"
     )
@@ -321,19 +349,19 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
         "selected_fps": Formula(
-            f"{rate} if {prefix}pick == 'every-frame' else "
+            f"{whole_rate}{rate} if {prefix}pick == 'every-frame' else "
             f"{rate} / {prefix}pick.nth if {prefix}pick == 'every-nth' "
             f"else {rate} * selected_frames / {window}"
         ),
         "fit_step": Formula(step),
         "fit_extra": Formula(extra),
         "fitted_frame_count": Formula(
-            "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
+            whole_count + "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
         ),
     }
 
 
-def frame_outputs() -> tuple[Choice | Output, ...]:
+def frame_outputs(*, edited: bool = False) -> tuple[Choice | Output, ...]:
     return (
         Choice(
             "load_as",
@@ -355,7 +383,7 @@ def frame_outputs() -> tuple[Choice | Output, ...]:
             "images",
             TypeExpr.concrete(IMAGE_TYPE),
             optional=True,
-            visible=Formula("load_as == 'images'"),
+            visible=Formula("load_as != 'latent'" if edited else "load_as == 'images'"),
             preserve_precision=False,
         ),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),

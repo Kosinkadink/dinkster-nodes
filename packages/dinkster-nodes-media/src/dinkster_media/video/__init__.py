@@ -36,6 +36,7 @@ from .video_edits import (
 from .video_frames import GetVideoFrames
 from .video_info import VideoInfo
 from .video_load import LoadVideo
+from .video_load_preview import LoadVideoPreview
 from .video_save import SaveVideo
 
 NODES = (
@@ -46,6 +47,7 @@ NODES = (
     FrameInterpolationModelLoader,
     GetVideoFrames,
     LoadVideo,
+    LoadVideoPreview,
     OpticalFlowLoader,
     OrientVideo,
     RepeatVideo,

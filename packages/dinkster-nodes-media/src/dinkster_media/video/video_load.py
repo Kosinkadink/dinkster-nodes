@@ -276,6 +276,25 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
     return tuple(rules)
 
 
+def video_file() -> Input:
+    return Input(
+        "file",
+        TypeExpr.union(ASSET_TYPE, VIDEO_TYPE),
+        label="video",
+        widget=AssetWidget(kind="media/video", accept=("video/*", "image/gif"), allow_upload=True),
+        source_filename=SourceFilenameSpec("media/video", "input"),
+        file_reader=FileReader("dinkster.video.load_video", "file", "video"),
+    )
+
+
+def load_source(file: object) -> dict[str, object]:
+    if isinstance(file, Mapping):
+        return coerce_video(cast(Mapping[str, object], file))
+    if isinstance(file, (AssetRef, LocalAssetRef)):
+        return admit_video_source(file)
+    raise TypeError("file must be an AssetRef or LocalAssetRef, or a VIDEO")
+
+
 class LoadVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -286,16 +305,7 @@ class LoadVideo(Node):
             derived=frame_estimates("file", "frames."),
             search_terms=("video file", "VHS_LoadVideo", "VHS_LoadVideoPath", "LoadVideo"),
             body=(
-                Input(
-                    "file",
-                    TypeExpr.union(ASSET_TYPE, VIDEO_TYPE),
-                    label="video",
-                    widget=AssetWidget(
-                        kind="media/video", accept=("video/*", "image/gif"), allow_upload=True
-                    ),
-                    source_filename=SourceFilenameSpec("media/video", "input"),
-                    file_reader=FileReader("dinkster.video.load_video", "file", "video"),
-                ),
+                video_file(),
                 Choice(
                     "frames",
                     default="off",
@@ -336,29 +346,31 @@ class LoadVideo(Node):
 
     @classmethod
     def execute(cls, *, file: object, frames: Record | None = None) -> Mapping[str, object]:
-        if isinstance(file, Mapping):
-            value = coerce_video(cast(Mapping[str, object], file))
-        elif isinstance(file, (AssetRef, LocalAssetRef)):
-            value = admit_video_source(file)
-        else:
-            raise TypeError("file must be an AssetRef or LocalAssetRef, or a VIDEO")
+        value = load_source(file)
         if frames is None or frames.key == "off":
             return cls.outputs(video=value)
-        outputs = window_outputs(
-            value,
-            start_frame=cast(int, frames.get("start_frame", 0)),
-            frame_count=cast(int, frames.get("frame_count", 0)),
-            pick=cast(Record | None, frames.get("pick")),
-            fps=cast(float, frames.get("fps", 0.0)),
-            width=cast(int, frames.get("width", 0)),
-            height=cast(int, frames.get("height", 0)),
-            fit_to=cast(Record | None, frames.get("fit_to")),
-            method=cast(str, frames.get("method", "lanczos")),
-            load_as=cast(Record | None, frames.get("load_as")),
-            output_prefix="frames.",
-        )
-        video = outputs.pop("video", None)
-        result: dict[str, object] = {"frames": outputs}
-        if video is not None:
-            result["video"] = video
-        return cls.outputs(**result)
+        return cls.outputs(**load_frames(value, frames))
+
+
+def load_frames(value: object, frames: Record) -> dict[str, object]:
+    load_as = cast(Record | None, frames.get("load_as"))
+    if frames.key == "off":
+        frames = Record("off", {})
+    outputs = window_outputs(
+        value,
+        start_frame=cast(int, frames.get("start_frame", 0)),
+        frame_count=cast(int, frames.get("frame_count", 0)),
+        pick=cast(Record | None, frames.get("pick")),
+        fps=cast(float, frames.get("fps", 0.0)),
+        width=cast(int, frames.get("width", 0)),
+        height=cast(int, frames.get("height", 0)),
+        fit_to=cast(Record | None, frames.get("fit_to")),
+        method=cast(str, frames.get("method", "lanczos")),
+        load_as=load_as,
+        output_prefix="frames.",
+    )
+    video = outputs.pop("video", None)
+    result: dict[str, object] = {"frames": outputs}
+    if video is not None:
+        result["video"] = video
+    return result
