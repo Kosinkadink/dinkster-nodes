@@ -7,6 +7,7 @@ import torch
 from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     CORE_BOOLEAN,
+    CORE_INT,
     GUIDER_TYPE,
     LATENT_TYPE,
     MODEL_TYPE,
@@ -22,7 +23,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     register_inference_types,
 )
-from dinkster_sampling.noise import RandomNoise
+from dinkster_core.sampling.noise import RandomNoise
 from test_standard_sampling_torch import _TinyModel
 
 
@@ -49,6 +50,8 @@ def latent() -> dict[str, Any]:
         "origin": "fixture",
         "downscale_ratio_spacial": 8,
         "downscale_ratio_temporal": 1,
+        # Left by an earlier sampling; this sampling must not pass it on.
+        "sampling_noise_seed": 7,
     }
 
 
@@ -107,18 +110,19 @@ class CustomSamplingConsumer(Node):
                 Input("denoised_output", TypeExpr.concrete(LATENT_TYPE)),
                 Input("source", TypeExpr.concrete(LATENT_TYPE)),
                 Input("add_noise", TypeExpr.concrete(CORE_BOOLEAN)),
+                Input("seed", TypeExpr.concrete(CORE_INT)),
                 Output("sampled", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
 
     @classmethod
     def execute(
-        cls, *, output: Any, denoised_output: Any, source: Any, add_noise: bool
+        cls, *, output: Any, denoised_output: Any, source: Any, add_noise: bool, seed: int
     ) -> dict[str, object]:
         output, denoised_output, source = map(materialize_latent, (output, denoised_output, source))
         original = latent()
         samples, mask = original["samples"], original["noise_mask"]
-        generator = torch.Generator(device="cpu").manual_seed(41)
+        generator = torch.Generator(device="cpu").manual_seed(seed)
         draws = [torch.randn((1, 1, 1, 2), generator=generator) for _ in range(7)]
         noise = torch.cat((draws[6], draws[2])) if add_noise else torch.zeros_like(samples)
         initial = samples + noise
@@ -140,6 +144,10 @@ class CustomSamplingConsumer(Node):
             denoised_output["downscale_ratio_temporal"] == source["downscale_ratio_temporal"] == 1
         )
         assert torch.equal(source["samples"], samples)
+        for result in (output, denoised_output):
+            assert type(result["sampling_noise_seed"]) is int
+            assert result["sampling_noise_seed"] == seed
+        assert source["sampling_noise_seed"] == 7
         return cls.outputs(sampled=True)
 
 

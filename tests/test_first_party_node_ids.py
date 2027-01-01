@@ -11,7 +11,7 @@ from dinkster_api.v1 import with_identity_replacement
 from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 from dinkster_schema import Node, NodeSchema
 from dinkster_schema.replace import rule_to_wire, validate_replacement_references
-from dinkster_text.text import StringConcatenate, StringFormat
+from dinkster_utilities.text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
 from dinkster_workers.catalog import read_catalog
 from dinkster_workers.doctor import prepare_catalog

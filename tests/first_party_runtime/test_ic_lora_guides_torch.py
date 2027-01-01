@@ -37,7 +37,7 @@ from dinkster_api.v1 import (
 from dinkster_api.v1 import (
     register_inference_types as register_inference_types,
 )
-from dinkster_ltx.ltx_guides import GetICLoRAParameters
+from dinkster_model_families.ltx.ltx_guides import GetICLoRAParameters
 
 
 def model_with_metadata(metadata: Any) -> Any:

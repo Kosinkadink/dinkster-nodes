@@ -12,7 +12,7 @@ from dinkster_api.v1 import (
     Item,
     Members,
 )
-from dinkster_text.text import (
+from dinkster_utilities.text.text import (
     CaseConverter,
     ConvertToText,
     JsonExtractString,
@@ -30,20 +30,21 @@ from dinkster_text.text import (
 )
 
 
-def test_text_registers_without_inference_or_helpers() -> None:
+def test_text_registers_without_inference_or_other_packs() -> None:
     subprocess.run(
         [
             sys.executable,
             "-c",
             """
 import sys
-for name in ("dinkster_pack_helpers", "dinkster_inference", "torch"):
+for name in ("dinkster_core", "dinkster_media", "dinkster_inference", "torch"):
     sys.modules[name] = None
 from dinkster_api.v1 import MOUNT_TYPE, TypeRegistry
-from dinkster_text import NODES, register_types
+from dinkster_utilities import NODES, register_types
 registry = TypeRegistry()
 register_types(registry)
 assert MOUNT_TYPE in registry
+assert any(node.schema().node_type.startswith('dinkster.text.') for node in NODES)
 assert NODES and all(node.schema().node_type for node in NODES)
 """,
         ],

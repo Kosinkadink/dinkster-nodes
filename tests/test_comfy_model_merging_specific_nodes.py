@@ -4,8 +4,7 @@ from typing import cast
 
 import pytest
 from dinkster_api.v1 import Item, Members
-from dinkster_graph import Graph, GraphNode, migrate_node_replacements
-from dinkster_models.model_merging_specific import (
+from dinkster_core.models.model_merging_specific import (
     ModelMergeAuraflow,
     ModelMergeCosmos7B,
     ModelMergeCosmos14B,
@@ -23,6 +22,7 @@ from dinkster_models.model_merging_specific import (
     ModelMergeSDXL,
     ModelMergeWAN2_1,
 )
+from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 
 MODEL_SPECIFIC_MERGE_NODES = (
     ModelMergeSD1,

@@ -67,9 +67,6 @@ def is_official_pack_manifest(path: PurePosixPath) -> bool:
         and path.parts[0] == "packages"
         and path.parts[1].startswith("dinkster-nodes-")
         and path.parts[1] not in {"dinkster-nodes-dev", "dinkster-nodes-generation"}
-        or len(path.parts) == 4
-        and path.parent.parent == PurePosixPath("packages/dinkster-nodes-vision")
-        and path.parent.name.endswith("_pack")
     )
 
 
@@ -130,14 +127,6 @@ def build(
             for manifest in sorted(packages.glob("*/dinkster-pack.toml"))
             if is_official_pack_manifest(PurePosixPath(manifest.relative_to(staged).as_posix()))
         ]
-        vision = packages / "dinkster-nodes-vision"
-        for manifest in sorted(vision.glob("*_pack/dinkster-pack.toml")):
-            pack_root = manifest.parent
-            entry = load_manifest(manifest).nodes_entry.partition(":")[0]
-            namespace, _, module = entry.partition(".")
-            destination = pack_root / namespace / module.replace(".", "/")
-            shutil.copytree(vision / "src" / namespace / module.replace(".", "/"), destination)
-            roots.append(pack_root)
         manifests = [(path, load_manifest(path / "dinkster-pack.toml")) for path in roots]
         libraries = []
         manifests_by_name = {manifest.name: manifest for _, manifest in manifests}
@@ -253,11 +242,7 @@ def build(
                 assert manifest.compatibility is not None
                 pack_version = manifest.compatibility.version
             manifest_path = pack_root / "dinkster-pack.toml"
-            project_path = (
-                vision / "pyproject.toml"
-                if pack_root.parent == vision
-                else pack_root / "pyproject.toml"
-            )
+            project_path = pack_root / "pyproject.toml"
             project = tomllib.loads(project_path.read_text(encoding="utf-8"))["project"]
             manifest = load_manifest(manifest_path)
             if manifest.compatibility is None or pack_version != manifest.compatibility.version:

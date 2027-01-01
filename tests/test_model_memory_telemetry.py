@@ -13,7 +13,7 @@ from dinkster_workers.host import load_telemetry
 def test_models_report_each_visible_card_and_omit_cpu_only_devices(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
+    manifest = load_manifest("packages/dinkster-nodes-core/dinkster-pack.toml")
     probe = load_telemetry(manifest)
     assert probe is not None
     cuda = SimpleNamespace(
@@ -37,7 +37,7 @@ def test_models_report_each_visible_card_and_omit_cpu_only_devices(
 def test_unavailable_device_and_counters_do_not_hide_other_measurements(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
+    manifest = load_manifest("packages/dinkster-nodes-core/dinkster-pack.toml")
     probe = load_telemetry(manifest)
     assert probe is not None
 

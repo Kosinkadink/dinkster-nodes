@@ -15,8 +15,8 @@ from dinkster_api.v1 import STYLE_MODEL_TYPE, TypeRegistry, register_inference_t
 from dinkster_values import STYLE_MODEL_TYPE as values_type
 from dinkster_values.builtin_types import STYLE_MODEL_TYPE as builtin_type
 from dinkster_memory.resident import default_pool
-from dinkster_conditioning import NODES
-from dinkster_conditioning.style_model import StyleModelApply
+from dinkster_core.conditioning import NODES
+from dinkster_core.conditioning.style_model import StyleModelApply
 assert StyleModelApply.schema().display_name == 'Apply Style Model'
 assert STYLE_MODEL_TYPE == values_type == builtin_type == 'STYLE_MODEL'
 registry = TypeRegistry()
@@ -50,17 +50,17 @@ sys.modules['dinkster_inference'] = None
 from dinkster_api.v1 import (
     MOGE_MODEL_TYPE, TypeRegistry, register_inference_types)
 from dinkster_memory.resident import default_pool
-from dinkster_vision_moge import register_types
+from dinkster_vision.moge import register_types
 from dinkster_values import ResidentLookupError
 registry = TypeRegistry()
 registrations = (register_inference_types, register_types)
 if not {shared_first!r}:
     registrations = registrations[::-1]
-with registry.registering_pack('dinkster-vision-moge', (), allow_bare=True):
+with registry.registering_pack('dinkster-vision', (), allow_bare=True):
     for registration in registrations:
         registration(registry)
 model = registry.spec(MOGE_MODEL_TYPE)
-with registry.registering_pack('dinkster-vision-moge', (), allow_bare=True):
+with registry.registering_pack('dinkster-vision', (), allow_bare=True):
     for registration in (*registrations, register_inference_types, *registrations):
         registration(registry)
         assert registry.spec(MOGE_MODEL_TYPE) is model
@@ -72,10 +72,10 @@ assert model.decode(encoded) is source
 assert model.encode(source) == encoded
 foreign = '''
 from dinkster_api.v1 import MOGE_MODEL_TYPE, TypeRegistry
-from dinkster_vision_moge import register_types
+from dinkster_vision.moge import register_types
 from dinkster_values import ResidentLookupError
 registry = TypeRegistry()
-with registry.registering_pack('dinkster-vision-moge', (), allow_bare=True):
+with registry.registering_pack('dinkster-vision', (), allow_bare=True):
     register_types(registry)
 try:
     registry.spec(MOGE_MODEL_TYPE).decode(bytes.fromhex({{wire!r}}))
@@ -106,10 +106,10 @@ assert not any(name.startswith('dinkster_inference.') for name in sys.modules)
 
 def test_moge_registration_preserves_existing_authority() -> None:
     from dinkster_api.v1 import TypeRegistry, register_inference_types
-    from dinkster_vision_moge import register_types
+    from dinkster_vision.moge import register_types
 
     registry = TypeRegistry()
-    with registry.registering_pack("dinkster-vision-moge", (), allow_bare=True):
+    with registry.registering_pack("dinkster-vision", (), allow_bare=True):
         prior = registry.register("MOGE_MODEL")
         for registration in (register_inference_types, register_types):
             registration(registry)
@@ -128,7 +128,7 @@ from dinkster_api.v1 import {type_name} as resident_type, TypeRegistry, register
 from dinkster_values import {type_name} as values_type
 from dinkster_values.builtin_types import {type_name} as builtin_type
 from dinkster_memory.resident import default_pool
-from dinkster_models import NODES
+from dinkster_core.models import NODES
 assert resident_type == values_type == builtin_type == {type_name.removesuffix("_TYPE")!r}
 registry = TypeRegistry()
 register_inference_types(registry)

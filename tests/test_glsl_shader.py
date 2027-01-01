@@ -10,8 +10,8 @@ from typing import BinaryIO, cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import Item, Members, Record
-from dinkster_image.ported import glsl as glsl_module
-from dinkster_image.ported.glsl import DEFAULT_FRAGMENT_SHADER, NativeGlslShader
+from dinkster_media.image.ported import glsl as glsl_module
+from dinkster_media.image.ported.glsl import DEFAULT_FRAGMENT_SHADER, NativeGlslShader
 from numpy.lib.format import write_array_header_1_0
 
 
@@ -103,7 +103,7 @@ def test_parent_translates_child_refusals(
         (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
         return subprocess.CompletedProcess([], 2, "", "")
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", run)
     with pytest.raises(error_type, match=message):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -115,7 +115,7 @@ def test_parent_translates_child_timeout(monkeypatch: pytest.MonkeyPatch, tmp_pa
     def timeout(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(["python"], 30)
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", timeout)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", timeout)
     with pytest.raises(RuntimeError, match="exceeded 30 seconds"):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -137,7 +137,7 @@ def test_parent_refuses_unbounded_child_output_before_loading(
             file.write(bytes(16))
         return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", run)
     monkeypatch.setattr(
         np,
         "load",

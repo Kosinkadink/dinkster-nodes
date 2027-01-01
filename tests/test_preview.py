@@ -10,7 +10,6 @@ from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_schema import build_node_types, build_schemas, validate_replacement_references
-from dinkster_text.text import ConvertToText
 from dinkster_utilities import NODES, register_types
 from dinkster_utilities.preview import Preview
 from dinkster_values import TypeRegistry, register_core_types
@@ -97,8 +96,7 @@ def test_regions_pass_their_background_on_unchanged_for_the_editor_to_draw_on() 
 
 def test_comfy_preview_nodes_open_as_preview_and_keep_their_downstream_wires() -> None:
     async def scenario() -> None:
-        nodes = (*NODES, ConvertToText)
-        schemas = build_schemas(nodes)
+        schemas = build_schemas(NODES)
         assert validate_replacement_references(schemas) == ()
         registry = TypeRegistry()
         register_core_types(registry)
@@ -106,7 +104,7 @@ def test_comfy_preview_nodes_open_as_preview_and_keep_their_downstream_wires() -
         engine = Engine(
             schemas=schemas,
             registry=registry,
-            worker=InProcessWorker(build_node_types(nodes), registry),
+            worker=InProcessWorker(build_node_types(NODES), registry),
             cache=MemoryLRUCache(),
         )
         source = Link("i", "INT")

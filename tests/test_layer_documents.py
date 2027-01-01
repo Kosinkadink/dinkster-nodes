@@ -5,8 +5,6 @@ from typing import cast
 
 import numpy as np
 import pytest
-from dinkster_image import register_types
-from dinkster_image.image_compositor import ImageCompositor
 from dinkster_image_document.compat import register_comfy_compositor, register_comfy_layers
 from dinkster_image_document.document import (
     ImageDocument,
@@ -21,6 +19,8 @@ from dinkster_image_document.format import (
     InvalidDocument,
     canonical_json,
 )
+from dinkster_media.image import register_types
+from dinkster_media.image.image_compositor import ImageCompositor
 from dinkster_values import TypeRegistry, default_encode
 from dinkster_workers.boundary import ValueCodec
 
@@ -175,7 +175,7 @@ def test_document_rendition_needs_no_raster_resources(monkeypatch) -> None:
 
 def test_delta_codecs_bind_edits_and_reject_stale_documents() -> None:
     from dinkster_assets import digest_bytes
-    from dinkster_image.layer_recipe import replay_compositor
+    from dinkster_media.image.layer_recipe import replay_compositor
 
     value = document()
     identifier = value.to_record()["rootLayerIds"][0]
@@ -204,7 +204,7 @@ def test_compositor_boundary_retains_auxiliary_references_without_retrieving_doc
 ) -> None:
     from dinkster_assets import AssetRef, AssetVault, digest_bytes
     from dinkster_assets.value import value_asset_references
-    from dinkster_image.layer_recipe import replay_compositor
+    from dinkster_media.image.layer_recipe import replay_compositor
 
     value = document()
     identifier = value.to_record()["rootLayerIds"][0]
@@ -285,7 +285,7 @@ def test_compositor_boundary_preserves_existing_legacy_and_deferred_command_form
     type_id, recipe
 ) -> None:
     from dinkster_assets.value import value_asset_references
-    from dinkster_image.layer_recipe import replay_compositor
+    from dinkster_media.image.layer_recipe import replay_compositor
 
     registry = TypeRegistry()
     register_types(registry)
@@ -314,7 +314,7 @@ def test_compositor_boundary_preserves_existing_legacy_and_deferred_command_form
 
 def test_compositor_preview_digest_binds_repeated_apply_to_input(monkeypatch) -> None:
     from dinkster_assets import digest_bytes
-    from dinkster_image import image_compositor as module
+    from dinkster_media.image import image_compositor as module
 
     value = document()
     original = value.data

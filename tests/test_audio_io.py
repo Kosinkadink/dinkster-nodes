@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from dinkster_api.v1 import Record
 from dinkster_assets import AssetRef, MountSnapshotResolver
-from dinkster_audio.audio_generators import EmptyAudio
+from dinkster_media.audio.audio_generators import EmptyAudio
 from dinkster_schema.reporting import capture_saved_artifacts
 
 

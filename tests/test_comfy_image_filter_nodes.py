@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from dinkster_image.ported.image_filters import (
+from dinkster_media.image.ported.image_filters import (
     ImageBlur,
     ImageSharpen,
 )

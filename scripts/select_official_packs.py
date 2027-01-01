@@ -209,8 +209,8 @@ def candidate_groups(root: Path, before: str) -> CandidateGroups:
         if before == "0" * 40
         else set(_changed(root, before, head, tracked, packs, libraries, True, False))
     )
-    versions = {name: info[2] for name, info in packs.items()}
-    projects = {str(directory): (name, version) for name, (directory, _, version) in packs.items()}
+    versions = {name: version for name, (_, version) in packs.items()}
+    projects = {str(directory): (name, version) for name, (directory, version) in packs.items()}
     # Form independent units before checking providers, so a broken unit can be held back.
     links = {}
     for name in sorted(changed):
@@ -273,13 +273,11 @@ def select_packs(
     if unpublished_at is not None:
         published = published_versions(unpublished_at, set(packs))
         return tuple(
-            sorted(
-                name for name, (_, _, version) in packs.items() if (name, version) not in published
-            )
+            sorted(name for name, (_, version) in packs.items() if (name, version) not in published)
         )
     if tag is not None:
         selected = [
-            name for name, (_, _, version) in packs.items() if tag == f"pack/{name}/v{version}"
+            name for name, (_, version) in packs.items() if tag == f"pack/{name}/v{version}"
         ]
         if not selected:
             raise ValueError("pack tag must name an official id and its declared version")
@@ -299,7 +297,6 @@ def _catalog(root: Path):
         .decode()
         .split("\0")
     )
-    vision = PurePosixPath("packages/dinkster-nodes-vision")
     packs = {}
     libraries = set()
     dependencies: dict[str, list[PackDependency]] = {}
@@ -316,10 +313,7 @@ def _catalog(root: Path):
                         ["git", "-C", str(root), "show", f"{head}:{name}"]
                     ).decode("utf-8")
                 )
-                if (
-                    is_official_pack_manifest(path.with_name("dinkster-pack.toml"))
-                    and path.parent != vision
-                ):
+                if is_official_pack_manifest(path.with_name("dinkster-pack.toml")):
                     projects[path.parent] = (
                         project["project"]["name"],
                         project["project"]["version"],
@@ -329,7 +323,7 @@ def _catalog(root: Path):
                     if f"{path.parent}/dinkster-pack.toml" in tracked or library in packs:
                         raise ValueError("official library duplicates a pack identity")
                     libraries.add(library)
-                    packs[library] = (path.parent, path.parent, version)
+                    packs[library] = (path.parent, version)
                     compatibility[library] = PackCompatibility(
                         version, project["tool"]["dinkster"].get("engine", "")
                     )
@@ -346,15 +340,14 @@ def _catalog(root: Path):
                 raise ValueError(f"official pack {manifest.name} lacks publication declarations")
             if manifest.name in packs:
                 raise ValueError(f"duplicate official pack identity: {manifest.name}")
-            source = vision / "src" / manifest.nodes_entry.partition(":")[0].replace(".", "/")
-            packs[manifest.name] = (path.parent, source, manifest.compatibility.version)
+            packs[manifest.name] = (path.parent, manifest.compatibility.version)
             dependencies[manifest.name] = list(manifest.dependencies)
             compatibility[manifest.name] = manifest.compatibility
             requirements[manifest.name] = manifest.requires
     identities = {
         directory: (name, version)
-        for name, (directory, _, version) in packs.items()
-        if name not in libraries and directory.parent != vision
+        for name, (directory, version) in packs.items()
+        if name not in libraries
     }
     if identities != projects:
         raise ValueError("official pack manifest and project identities differ")
@@ -377,12 +370,11 @@ def _changed(
     before: str,
     head: str,
     tracked: list[str],
-    packs: dict[str, tuple[PurePosixPath, PurePosixPath, str]],
+    packs: dict[str, tuple[PurePosixPath, str]],
     libraries: set[str],
     exclude_tests: bool,
     version_changes_only: bool,
 ) -> tuple[str, ...]:
-    vision = PurePosixPath("packages/dinkster-nodes-vision")
     if before == "0" * 40:
         changed = tracked
     else:
@@ -416,18 +408,9 @@ def _changed(
             and not any(path.is_relative_to(packs[library][0]) for library in libraries)
         ):
             continue
-        matching = {
-            pack
-            for pack, (directory, source, _) in packs.items()
-            if path.is_relative_to(directory)
-            or directory.parent == vision
-            and path.is_relative_to(source)
-        }
-        if path.is_relative_to(vision) and not matching:
-            matching = {
-                pack for pack, (directory, _, _) in packs.items() if directory.parent == vision
-            }
-        selected.update(matching)
+        selected.update(
+            pack for pack, (directory, _) in packs.items() if path.is_relative_to(directory)
+        )
     if version_changes_only and before != "0" * 40:
         assert before is not None
         previous_paths = (
@@ -449,7 +432,7 @@ def _changed(
             .split("\0")
         )
         for pack in tuple(selected):
-            directory, _, version = packs[pack]
+            directory, version = packs[pack]
             manifest = f"{directory}/" + (
                 "pyproject.toml" if pack in libraries else "dinkster-pack.toml"
             )

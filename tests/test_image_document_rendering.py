@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from dinkster_assets import AssetRef, AssetVault, LibraryStore, digest_bytes
-from dinkster_image.image_compositor import ImageCompositor
 from dinkster_image_document.document import ImageDocument
 from dinkster_image_document.interchange import load_document
+from dinkster_media.image.image_compositor import ImageCompositor
 from dinkster_server.library import ServerLibrary
 from PIL import Image
 
@@ -142,9 +142,9 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
     from dinkster_caches import MemoryLRUCache
     from dinkster_engine import Engine, EventListener
     from dinkster_graph import Graph, GraphNode, Link, graph_to_wire
-    from dinkster_image import register_types
-    from dinkster_image.image_files import LoadImage
-    from dinkster_image.ported.image_layers import AddLayer
+    from dinkster_media.image import register_types
+    from dinkster_media.image.image_files import LoadImage
+    from dinkster_media.image.ported.image_layers import AddLayer
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_server import create_app
     from dinkster_values import TypeRegistry, register_core_types
@@ -226,7 +226,7 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
                     await asyncio.sleep(0.01)
 
             values = "/api/values?clientId=c1&jobId=j1"
-            from dinkster_image.layer_document import migrate_layers
+            from dinkster_media.image.layer_document import migrate_layers
 
             with Image.open(BytesIO(source)) as image:
                 pixels = np.asarray(image, dtype=np.float32)[None] / 255

@@ -11,7 +11,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     TypeExpr,
 )
-from dinkster_latent.inpaint import VAEEncodeForInpaint
+from dinkster_core.latent.inpaint import VAEEncodeForInpaint
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)

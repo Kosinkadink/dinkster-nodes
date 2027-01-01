@@ -20,11 +20,11 @@ from dinkster_api.v1 import (
     TypeExpr,
     initialize_inference_process,
 )
+from dinkster_core.models.context_windows import ContextWindowsManual
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_ltx.context_windows import LTXVContextWindows
-from dinkster_minimax.context_windows import MiniMaxH3ContextWindows
-from dinkster_models.context_windows import ContextWindowsManual
-from dinkster_wan.context_windows import WanContextWindowsManual
+from dinkster_model_families.ltx.context_windows import LTXVContextWindows
+from dinkster_model_families.minimax.context_windows import MiniMaxH3ContextWindows
+from dinkster_model_families.wan.context_windows import WanContextWindowsManual
 
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
@@ -229,9 +229,9 @@ def test_context_windows_execute_twice_with_separate_fixture_pack_in_both_hosts(
             (tmp_path / f"{module}.py").write_text(
                 "from tests.first_party_runtime.test_context_windows_torch "
                 "import CONTEXT_WINDOW_FIXTURE_NODES\n"
-                "from dinkster_models.types import register_types as register_models\n"
+                "from dinkster_core.models.types import register_types as register_models\n"
                 "def register_types(registry):\n"
-                "    with registry.registering_pack('dinkster-models', (), allow_bare=True):\n"
+                "    with registry.registering_pack('dinkster-core', (), allow_bare=True):\n"
                 "        register_models(registry)\n"
                 "NODES = CONTEXT_WINDOW_FIXTURE_NODES\n",
                 encoding="ascii",
@@ -240,26 +240,15 @@ def test_context_windows_execute_twice_with_separate_fixture_pack_in_both_hosts(
             fixture_manifest.write_text(
                 '[pack]\nname = "context-window-fixture"\npublisher = "dinkster"\n'
                 'namespaces = ["context-window-fixture"]\n'
-                '[pack.dependencies]\ndinkster-models=">=0.0.1,<1"\n'
-                'dinkster-wan=">=0.0.1,<1"\ndinkster-ltx=">=0.0.1,<1"\n'
+                '[pack.dependencies]\ndinkster-core=">=0.0.1,<1"\n'
+                'dinkster-model-families=">=0.0.1,<1"\n'
                 f'[pack.entry]\nnodes = "{module}:NODES"\n'
                 f'types = "{module}:register_types"\n',
                 encoding="ascii",
             )
             manifests = tuple(
                 root / f"packages/dinkster-nodes-{name}/dinkster-pack.toml"
-                for name in (
-                    "image",
-                    "vision-sam3",
-                    "latent",
-                    "conditioning",
-                    "models",
-                    "llm",
-                    "utilities",
-                    "video",
-                    "wan",
-                    "ltx",
-                )
+                for name in ("core", "media", "utilities", "vision", "model-families")
             )
             for manifest in (*manifests, fixture_manifest):
                 record = load_manifest(manifest)

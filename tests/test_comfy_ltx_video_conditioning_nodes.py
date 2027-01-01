@@ -15,8 +15,8 @@ from dinkster_api.v1 import (
     schema_from_wire,
     schema_to_wire,
 )
-from dinkster_ltx import NODES
-from dinkster_ltx.ltx_video_conditioning import (
+from dinkster_model_families.ltx import NODES
+from dinkster_model_families.ltx.ltx_video_conditioning import (
     LTXVConditioning,
     LTXVCropGuides,
     LTXVImgToVideo,
@@ -31,9 +31,10 @@ def test_ltx_registers_without_other_node_packs() -> None:
             "-c",
             """
 import sys
-for name in ("dinkster_latent", "dinkster_llm", "dinkster_models"):
+for name in ("dinkster_core", "dinkster_media", "dinkster_vision", "dinkster_inference", "torch"):
     sys.modules[name] = None
-from dinkster_ltx import NODES
+from dinkster_model_families import NODES
+assert any(node.schema().node_type.startswith('dinkster.ltx.') for node in NODES)
 assert NODES and all(node.schema().node_type for node in NODES)
 """,
         ],
@@ -113,7 +114,7 @@ def test_ltx_image_conditioning_keeps_frame_coverage_and_source_metadata() -> No
 
     import torch
     from dinkster_api.v1 import initialize_inference_process
-    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_core.latent.image_dimensions import GetLatentSize
 
     initialize_inference_process()
     from dinkster_inference.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE

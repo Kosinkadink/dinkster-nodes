@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from dinkster_api.v1 import AssetRef, digest_bytes
-from dinkster_ltx import model_file_loaders as ltx_loaders
+from dinkster_model_families.ltx import model_file_loaders as ltx_loaders
 
 
 class _Resolver:

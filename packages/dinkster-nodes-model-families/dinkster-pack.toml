@@ -1,0 +1,74 @@
+[pack]
+name = "dinkster-model-families"
+version = "0.0.1"
+engine = ">=0.0.28,<0.1"
+publisher = "dinkster"
+namespaces = [
+    "dinkster.3d.models",
+    "dinkster.audio.models",
+    "dinkster.cosmos",
+    "dinkster.flux",
+    "dinkster.hidream",
+    "dinkster.hunyuan",
+    "dinkster.llm",
+    "dinkster.ltx",
+    "dinkster.minimax",
+    "dinkster.misc.models",
+    "dinkster.qwen",
+    "dinkster.sd",
+    "dinkster.seedvr",
+    "dinkster.void",
+    "dinkster.wan",
+]
+requires = [
+    "av>=14",
+    "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.49,<1",
+    "einops",
+    "numpy>=1.26",
+    "pillow>=11.3",
+    "scipy",
+    "torch",
+]
+type-namespaces = [
+    "MODEL_STATE",
+    "IC_LORA_PARAMETERS",
+    "PHOTOMAKER",
+    "WAN_CAMERA_EMBEDDING",
+]
+
+[pack.sandbox]
+gpu = true
+writable-mounts = true
+
+[pack.contracts]
+host = "dinkster-pack-host/1"
+api = "dinkster-api/v1"
+
+[pack.entry]
+nodes = "dinkster_model_families:NODES"
+types = "dinkster_model_families:register_types"
+consumers = "dinkster_model_families.llm:consumers"
+reservations = "dinkster_model_families:plan_reservations"
+
+[[pack.templates]]
+id = "h3-continue-rounds"
+name = "Continue MiniMax H3 in rounds"
+description = "Start a clip with KSampler, then extend it in a Repeat region and join every round into one video with audio. Each round continues from the end of the previous clip. Raise the round count to make the video longer."
+family = "minimax_h3"
+tags = [
+    "video",
+    "continuation",
+    "repeat",
+]
+models = [
+    "minimax_h3_fl2va_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+]
+file = "templates/h3-continue-rounds.json"
+
+[[pack.removed]]
+from = "wanBlockSwap"
+note = "Removed. Block swap was a no-op. Connect its model input directly to the nodes using its output."

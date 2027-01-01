@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-import dinkster_minimax.minimax_h3_reference as reference_module
+import dinkster_model_families.minimax.minimax_h3_reference as reference_module
 import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import Item, Members, Record, assemble_video
-from dinkster_latent.image_dimensions import GetLatentSize
-from dinkster_minimax.image_conditioning import MiniMaxH3ImageConditioning
-from dinkster_minimax.minimax_h3_reference import MiniMaxH3ReferenceToVideo
+from dinkster_core.latent.image_dimensions import GetLatentSize
+from dinkster_model_families.minimax.image_conditioning import MiniMaxH3ImageConditioning
+from dinkster_model_families.minimax.minimax_h3_reference import MiniMaxH3ReferenceToVideo
 
 
 class _Clip:

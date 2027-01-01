@@ -18,13 +18,13 @@ from dinkster_workers.host import load_pack
     ("module", "source", "target"),
     [
         (
-            "dinkster_image.image_compositor",
+            "dinkster_media.image.image_compositor",
             "ImageCompositor",
             "dinkster.image.image_compositor",
         ),
-        ("dinkster_image.webcam", "WebcamCapture", "dinkster.image.webcam_capture"),
+        ("dinkster_media.image.webcam", "WebcamCapture", "dinkster.image.webcam_capture"),
         (
-            "dinkster_vision_moge.loader",
+            "dinkster_vision.moge.loader",
             "LoadMoGeModel",
             "dinkster.vision.moge.load_mo_ge_model",
         ),
@@ -35,7 +35,8 @@ def test_core_class_pure_rename_preserves_graph_state(
     module: str, source: str, target: str
 ) -> None:
     node = getattr(importlib.import_module(module), source)
-    manifest = load_manifest(Path(inspect.getfile(node)).parents[2] / "dinkster-pack.toml")
+    root = importlib.import_module(module.partition(".")[0])
+    manifest = load_manifest(Path(inspect.getfile(root)).parents[2] / "dinkster-pack.toml")
     worker, _, _, _ = load_pack(manifest)
     schema = worker.schemas[target]
     assert schema == node.define_schema()
@@ -60,7 +61,7 @@ def test_core_class_pure_rename_preserves_graph_state(
 
 
 def test_sampler_migration_preserves_links_and_maps_only_leftover_noise() -> None:
-    from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
+    from dinkster_core.sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
 
     port = "return_with_leftover_noise"
     link = Link("choice", "value")
@@ -82,7 +83,7 @@ def test_sampler_migration_preserves_links_and_maps_only_leftover_noise() -> Non
 
 
 def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None:
-    from dinkster_llm.wevisone import WeVisOneDetect
+    from dinkster_model_families.llm.wevisone import WeVisOneDetect
 
     schema = schema_from_wire(schema_to_wire(WeVisOneDetect.define_schema()))
     graph = Graph(
@@ -125,10 +126,10 @@ def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None
 def test_vhs_split_preserves_positions_and_connected_counts() -> None:
     import torch
     from dinkster_api.v1 import materialize_image, materialize_latent
-    from dinkster_image.media_batch import SplitBatch
-    from dinkster_image.size import ImageInfo
-    from dinkster_latent.image_dimensions import GetLatentSize
-    from dinkster_latent.latent import SplitLatentBatch
+    from dinkster_core.latent.image_dimensions import GetLatentSize
+    from dinkster_core.latent.latent import SplitLatentBatch
+    from dinkster_media.image.media_batch import SplitBatch
+    from dinkster_media.image.size import ImageInfo
 
     implementations = {
         node.schema().node_type: node
@@ -201,7 +202,7 @@ def test_vhs_split_preserves_positions_and_connected_counts() -> None:
 def test_text_generate_moves_scalar_media_without_changing_sampling_or_consumers(
     source: str, mode: str
 ) -> None:
-    from dinkster_llm.text_generation import TextGenerateV2
+    from dinkster_model_families.llm.text_generation import TextGenerateV2
     from dinkster_schema.replace import validate_replacement_references
 
     schema = schema_from_wire(schema_to_wire(TextGenerateV2.define_schema()))
