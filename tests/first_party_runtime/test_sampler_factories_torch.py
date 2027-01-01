@@ -10,7 +10,7 @@ import torch
 from dinkster_api.v1 import (
     initialize_inference_process,
 )
-from dinkster_sampling.sampler_factories import (
+from dinkster_core.sampling.sampler_factories import (
     KSamplerSelect,
     SamplerDPMAdaptative,
     SamplerDPMPP_2M_SDE,

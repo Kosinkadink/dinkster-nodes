@@ -10,7 +10,7 @@ import pytest
 import torch
 from dinkster_api.v1 import AssetError, AssetRef, initialize_inference_process
 from dinkster_assets import MountSnapshotResolver
-from dinkster_llm.model_state import OpenModelState, SaveModelState
+from dinkster_model_families.llm.model_state import OpenModelState, SaveModelState
 from dinkster_schema.reporting import capture_saved_artifacts
 
 

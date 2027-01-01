@@ -258,13 +258,18 @@ def _static(path: str, size: int) -> bytes:
         return response.read(size + 1)
 
 
-def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str]) -> list[str]:
+def _readback(
+    rows: list[dict], sources: Path, previous: dict | None, pending: list[str]
+) -> list[str]:
+    """Check a complete selection against its predecessor, or only an accepted atomic set."""
     public = NamedRegistry("", REGISTRY)
     index = StaticPackIndex()
     entries = index.catalog(public, include_libraries=True)
     latest = {r["name"]: r for r in entries}
     selected = {r["pack"]: r["version"] for r in rows}
-    if any(r["publisher"] == "dinkster" and r["name"] not in selected for r in entries):
+    if previous is not None and any(
+        r["publisher"] == "dinkster" and r["name"] not in selected for r in entries
+    ):
         raise RegistryPublishError("official selection expanded since qualification")
 
     @cache
@@ -321,10 +326,12 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
                     raise ValueError(f"{name}: helper binding differs from selection")
         absent = row["state"] == "absent"
         if absent:
-            if name not in pending:
+            if previous is None or name not in pending:
                 raise RegistryPublishError(f"missing retained pack: {name}")
             missing.append(name)
-        expected = previous[name] if absent else version
+            expected = previous[name]
+        else:
+            expected = version
         entry = latest.get(name)
         if expected is None and entry is None:
             continue

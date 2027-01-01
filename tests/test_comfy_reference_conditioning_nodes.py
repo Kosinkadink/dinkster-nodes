@@ -6,9 +6,9 @@ import tomllib
 from pathlib import Path
 from typing import cast
 
-import dinkster_conditioning
-import dinkster_hunyuan
-import dinkster_misc_models
+import dinkster_core.conditioning
+import dinkster_model_families.hunyuan
+import dinkster_model_families.misc_models
 import pytest
 from dinkster_api.v1 import (
     CLIP_TYPE,
@@ -26,22 +26,22 @@ from dinkster_api.v1 import (
     schema_from_wire,
     schema_to_wire,
 )
-from dinkster_conditioning.reference_conditioning import (
+from dinkster_core.conditioning.reference_conditioning import (
     ReferenceLatent,
     ReferenceMultiLatent,
 )
 from dinkster_engine import ParentGraphBudget, admit_parent_graph
 from dinkster_graph import Graph, GraphNode, Link, graph_to_wire, validate
-from dinkster_hidream.hidream_patches import HiDreamO1ReferenceImages
-from dinkster_misc_models.bernini_conditioning import BerniniConditioning
-from dinkster_misc_models.boogu_encoders import TextEncodeBooguEdit
-from dinkster_misc_models.fibo2_encoders import TextEncodeFibo2
-from dinkster_misc_models.joyimage_encoders import TextEncodeJoyImageEdit
-from dinkster_misc_models.mage_image_encoders import TextEncodeMageFlowEdit
-from dinkster_misc_models.ming_image_encoders import TextEncodeMingImageEdit
-from dinkster_misc_models.moss_image import TextEncodeMOSSImageEdit
-from dinkster_misc_models.reference_conditioning import InstructPixToPixConditioning
-from dinkster_qwen.qwen_image_encoders import TextEncodeQwenImage21
+from dinkster_model_families.hidream.hidream_patches import HiDreamO1ReferenceImages
+from dinkster_model_families.misc_models.bernini_conditioning import BerniniConditioning
+from dinkster_model_families.misc_models.boogu_encoders import TextEncodeBooguEdit
+from dinkster_model_families.misc_models.fibo2_encoders import TextEncodeFibo2
+from dinkster_model_families.misc_models.joyimage_encoders import TextEncodeJoyImageEdit
+from dinkster_model_families.misc_models.mage_image_encoders import TextEncodeMageFlowEdit
+from dinkster_model_families.misc_models.ming_image_encoders import TextEncodeMingImageEdit
+from dinkster_model_families.misc_models.moss_image import TextEncodeMOSSImageEdit
+from dinkster_model_families.misc_models.reference_conditioning import InstructPixToPixConditioning
+from dinkster_model_families.qwen.qwen_image_encoders import TextEncodeQwenImage21
 from dinkster_schema import ElaborationError, elaborate
 
 from tests.body_rows import choices, groups, option_rows
@@ -51,20 +51,20 @@ def test_reference_conditioning_interfaces_and_manifest() -> None:
     for node, provider, package, node_id in (
         (
             InstructPixToPixConditioning,
-            dinkster_misc_models,
-            "misc-models",
+            dinkster_model_families.misc_models,
+            "model-families",
             "dinkster.misc.models.instruct_pix_to_pix_conditioning",
         ),
         (
             ReferenceLatent,
-            dinkster_conditioning,
-            "conditioning",
+            dinkster_core.conditioning,
+            "core",
             "dinkster.conditioning.reference_latent",
         ),
         (
             ReferenceMultiLatent,
-            dinkster_conditioning,
-            "conditioning",
+            dinkster_core.conditioning,
+            "core",
             "dinkster.conditioning.reference_multi_latent",
         ),
     ):
@@ -99,13 +99,13 @@ def test_hunyuan_vision_interfaces_are_native() -> None:
     from dinkster_api.v1 import (
         CLIP_VISION_OUTPUT_TYPE,
     )
-    from dinkster_hunyuan.hunyuan3d import (
+    from dinkster_model_families.hunyuan.hunyuan3d import (
         Hunyuan3Dv2Conditioning,
         Hunyuan3Dv2ConditioningMultiView,
     )
 
     for node in (Hunyuan3Dv2Conditioning, Hunyuan3Dv2ConditioningMultiView):
-        assert node in dinkster_hunyuan.NODES
+        assert node in dinkster_model_families.hunyuan.NODES
         schema = node.schema()
         assert schema.category == "model/conditioning/hunyuan 3d"
         assert [(port.id, port.type) for port in schema.outputs] == [

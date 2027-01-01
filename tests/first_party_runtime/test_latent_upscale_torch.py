@@ -12,8 +12,8 @@ from dinkster_api.v1 import (
     TypeExpr,
     initialize_inference_process,
 )
-from dinkster_hunyuan.latent_upscale import HunyuanVideo15LatentUpscaleWithModel
-from dinkster_ltx.latent_upscale import LTXVLatentUpsampler
+from dinkster_model_families.hunyuan.latent_upscale import HunyuanVideo15LatentUpscaleWithModel
+from dinkster_model_families.ltx.latent_upscale import LTXVLatentUpsampler
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 _UPSCALE_MODEL = TypeExpr.concrete(LATENT_UPSCALE_MODEL_TYPE)

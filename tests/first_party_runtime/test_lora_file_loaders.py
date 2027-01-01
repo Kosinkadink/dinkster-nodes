@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from dinkster_api.v1 import Members, Record
-from dinkster_models import lora_file_loaders as loaders
+from dinkster_core.models import lora_file_loaders as loaders
 
 
 class _VerifiedAsset:

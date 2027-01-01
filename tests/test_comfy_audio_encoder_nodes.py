@@ -19,11 +19,11 @@ from dinkster_api.v1 import (
     schema_from_wire,
     schema_to_wire,
 )
-from dinkster_audio_models import NODES as AUDIO_MODEL_NODES
-from dinkster_audio_models.audio_encoder import SheetSage2AudioToABC
-from dinkster_conditioning import NODES as CONDITIONING_NODES
-from dinkster_conditioning.audio_encoder import AudioEncoderEncode, AudioEncoderLoader
+from dinkster_core.conditioning import NODES as CONDITIONING_NODES
+from dinkster_core.conditioning.audio_encoder import AudioEncoderEncode, AudioEncoderLoader
 from dinkster_memory.resident import ResidentPool
+from dinkster_model_families.audio_models import NODES as AUDIO_MODEL_NODES
+from dinkster_model_families.audio_models.audio_encoder import SheetSage2AudioToABC
 from dinkster_schema import claim_covers
 from dinkster_values import RESOURCE_ID_META_KEY, ResidentLookupError, resident_resource_id
 from dinkster_workers import load_manifest
@@ -65,14 +65,14 @@ def test_audio_encoder_interfaces_and_native_manifest() -> None:
         ("abc", TypeExpr.list_of(TypeExpr.concrete(CORE_STRING)))
     ]
     for node, registered, package, namespace in (
-        (AudioEncoderLoader, CONDITIONING_NODES, "conditioning", "dinkster.conditioning"),
-        (AudioEncoderEncode, CONDITIONING_NODES, "conditioning", "dinkster.conditioning"),
-        (SheetSage2AudioToABC, AUDIO_MODEL_NODES, "audio-models", "dinkster.audio.models"),
+        (AudioEncoderLoader, CONDITIONING_NODES, "core", "dinkster.conditioning"),
+        (AudioEncoderEncode, CONDITIONING_NODES, "core", "dinkster.conditioning"),
+        (SheetSage2AudioToABC, AUDIO_MODEL_NODES, "model-families", "dinkster.audio.models"),
     ):
         assert node in registered
         assert schema_from_wire(schema_to_wire(node.schema())) == node.schema()
         manifest = load_manifest(f"packages/dinkster-nodes-{package}/dinkster-pack.toml")
-        assert manifest.namespaces == (namespace,)
+        assert namespace in manifest.namespaces
         assert claim_covers(namespace, node.schema().node_type)
 
 

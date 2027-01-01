@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from dinkster_api.v1 import CORE_INT, IMAGE_TYPE, LATENT_TYPE, VAE_TYPE, NumberWidget, TypeExpr
-from dinkster_cosmos import NODES
-from dinkster_cosmos.cosmos_conditioning import (
+from dinkster_model_families.cosmos import NODES
+from dinkster_model_families.cosmos.cosmos_conditioning import (
     CosmosImageToVideoLatent,
     CosmosPredict2ImageToVideoLatent,
 )
@@ -19,7 +19,7 @@ def test_cosmos_conditioning_schemas_match_the_public_contract() -> None:
     manifest = tomllib.loads(
         (
             Path(__file__).resolve().parents[1]
-            / "packages/dinkster-nodes-cosmos/dinkster-pack.toml"
+            / "packages/dinkster-nodes-model-families/dinkster-pack.toml"
         ).read_text(encoding="ascii")
     )
     integer = TypeExpr.concrete(CORE_INT)
@@ -85,7 +85,7 @@ def test_cosmos_conditioning_schemas_match_the_public_contract() -> None:
 
 
 def test_cosmos_conditioning_reports_its_family_frame_coverage_without_a_vae() -> None:
-    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_core.latent.image_dimensions import GetLatentSize
 
     for node, expected in (
         (CosmosImageToVideoLatent, (1, 1, 1, 9, 9)),

@@ -9,17 +9,11 @@ from dinkster_workers.manifest import resolve_entry
 
 
 @pytest.mark.parametrize(
-    "type_id,pack",
-    (
-        ("DA3_MODEL", "depth-anything-3"),
-        ("FACE_DETECTION_MODEL", "mediapipe"),
-        ("SAM3D_BODY_MODEL", "sam3d-body"),
-    ),
+    "type_id",
+    ("DA3_MODEL", "FACE_DETECTION_MODEL", "SAM3D_BODY_MODEL"),
 )
-def test_family_models_retain_their_complete_holding_process_object(
-    type_id: str, pack: str
-) -> None:
-    manifest = load_manifest(Path(f"packages/dinkster-nodes-vision-{pack}/dinkster-pack.toml"))
+def test_family_models_retain_their_complete_holding_process_object(type_id: str) -> None:
+    manifest = load_manifest(Path("packages/dinkster-nodes-vision/dinkster-pack.toml"))
     assert manifest.types_entry is not None
     register_types = resolve_entry(manifest.types_entry)
     assert callable(register_types)

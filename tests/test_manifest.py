@@ -33,6 +33,8 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
         bounds = SpecifierSet(pack["engine"])
         assert api.marker is None and api.specifier == bounds, path
         (floor,) = [Version(s.version) for s in bounds if s.operator == ">="]
+        # Earlier engines select the split packs and give Video ownership of OPTICAL_FLOW.
+        assert floor >= Version("0.0.28"), path
         assert bounds.contains(floor, prereleases=True), path
     requirements = [*pack.get("requires", []), *project.get("dependencies", [])]
     ranges = [("dinkster", value) for value in (pack.get("engine"), library.get("engine")) if value]

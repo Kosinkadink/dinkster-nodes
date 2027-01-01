@@ -14,11 +14,10 @@ from dinkster_workers import detect_bubblewrap
 
 PROBE = """
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr
-from dinkster_models import model_selections
+from dinkster_core.models import model_selections
 
 class VAE:
     def __init__(self, **kwargs):
@@ -38,9 +37,13 @@ def register_types(registry):
     from dinkster_api.v1 import register_inference_types
     register_inference_types(registry)
     model_selections.initialize_inference_process = lambda: None
-    sys.modules['torch'] = SimpleNamespace(tensor=lambda value: value)
-    sys.modules['dinkster_inference.utils'] = SimpleNamespace(load_torch_file=load)
-    sys.modules['dinkster_inference.sd'] = SimpleNamespace(VAE=VAE, load_vae_patcher=object())
+    # Only the loader uses doubles. Worker startup needs real Torch and Kitchen.
+    modules = {
+        'torch': SimpleNamespace(tensor=lambda value: value),
+        'dinkster_inference.utils': SimpleNamespace(load_torch_file=load),
+        'dinkster_inference.sd': SimpleNamespace(VAE=VAE, load_vae_patcher=object()),
+    }
+    model_selections.importlib = SimpleNamespace(import_module=modules.__getitem__)
 
 class Inspect(Node):
     @classmethod
@@ -179,7 +182,7 @@ def test_native_selection_loaders_in_public_hosts(tmp_path: Path, mode: str) -> 
     encoder = table.bind_name("vendor/encoder.bin", "model/text-encoder")
     assert encoder is not None
     (tmp_path / "encoder-wire.json").write_text(json.dumps(encoder.to_wire()))
-    native = root / "packages/dinkster-nodes-models/dinkster-pack.toml"
+    native = root / "packages/dinkster-nodes-core/dinkster-pack.toml"
     environment = {
         **os.environ,
         "DINKSTER_MOUNTS_SNAPSHOT": str(tmp_path / "snapshot.json"),

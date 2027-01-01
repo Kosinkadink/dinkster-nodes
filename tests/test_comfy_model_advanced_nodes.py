@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from dinkster_api.v1 import MODEL_TYPE, NumberWidget, TypeExpr
-from dinkster_models import NODES, device_routing, model_advanced
+from dinkster_core.models import NODES, device_routing, model_advanced
 
 from tests.body_rows import advanced_ids
 
@@ -187,8 +187,8 @@ class NoTensorRuntime(importlib.abc.MetaPathFinder):
             raise AssertionError('cold discovery requested ' + fullname)
 
 sys.meta_path.insert(0, NoTensorRuntime())
-from dinkster_models.model_advanced import ModelAttentionBackend
-from dinkster_models.device_routing import (
+from dinkster_core.models.model_advanced import ModelAttentionBackend
+from dinkster_core.models.device_routing import (
     MultiGPUWorkUnits, SelectModelDevice, SelectCLIPDevice, SelectVAEDevice, device_choices,
 )
 from dinkster_schema import schema_to_wire

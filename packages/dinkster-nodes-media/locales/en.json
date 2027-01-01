@@ -1,0 +1,489 @@
+{
+  "nodes": {
+    "dinkster.image.split_image_channels": {
+      "displayName": "Split Image Channels"
+    },
+    "dinkster.image.image_compare": {
+      "displayName": "Compare"
+    },
+    "dinkster.image.difference": {
+      "displayName": "Difference"
+    },
+    "dinkster.image.measure_images": {
+      "displayName": "Measure Images"
+    },
+    "dinkster.image.measure_masks": {
+      "displayName": "Measure Masks"
+    },
+    "dinkster.image.measure_video": {
+      "displayName": "Measure Video"
+    },
+    "dinkster.image.measure_audio": {
+      "displayName": "Measure Audio"
+    },
+    "dinkster.image.measure_latents": {
+      "displayName": "Measure Latents"
+    },
+    "dinkster.image.measure_numbers": {
+      "displayName": "Measure Numbers"
+    },
+    "dinkster.image.glsl_shader": {
+      "displayName": "GLSL Shader"
+    },
+    "dinkster.image.porter_duff_image_composite": {
+      "displayName": "Porter-Duff Image Composite"
+    },
+    "dinkster.image.split_image_with_alpha": {
+      "displayName": "Split Image with Alpha"
+    },
+    "dinkster.image.join_image_with_alpha": {
+      "displayName": "Join Image with Alpha"
+    },
+    "dinkster.image.image_sdr_to_hdr": {
+      "displayName": "Convert SDR to HDR"
+    },
+    "dinkster.image.image_color_space": {
+      "displayName": "Convert Image Color Space"
+    },
+    "dinkster.image.image_invert": {
+      "displayName": "Invert Image Colors"
+    },
+    "dinkster.image.batch": {
+      "displayName": "Batch"
+    },
+    "dinkster.image.list_to_batch": {
+      "displayName": "List to Batch"
+    },
+    "dinkster.image.batch_to_list": {
+      "displayName": "Batch to List"
+    },
+    "dinkster.image.empty_image": {
+      "displayName": "Empty Image"
+    },
+    "dinkster.image.crop": {
+      "displayName": "Crop"
+    },
+    "dinkster.image.save_image": {
+      "displayName": "Save Image"
+    },
+    "dinkster.image.painter": {
+      "displayName": "Painter"
+    },
+    "dinkster.image.load_image": {
+      "displayName": "Load Image"
+    },
+    "dinkster.image.load_images": {
+      "displayName": "Load Images"
+    },
+    "dinkster.image.image_blur": {
+      "displayName": "Blur Image or Mask"
+    },
+    "dinkster.image.image_quantize": {
+      "displayName": "Quantize Image"
+    },
+    "dinkster.image.image_sharpen": {
+      "displayName": "Sharpen Image"
+    },
+    "dinkster.image.canny": {
+      "displayName": "Detect Edges (Canny)"
+    },
+    "dinkster.image.image_histogram": {
+      "displayName": "Image Histogram"
+    },
+    "dinkster.image.add_layer": {
+      "displayName": "Add Layer"
+    },
+    "dinkster.image.split_image_to_tile_list": {
+      "displayName": "Split Image into List of Tiles"
+    },
+    "dinkster.image.image_merge_tile_list": {
+      "displayName": "Merge List of Tiles to Image"
+    },
+    "dinkster.image.edit_batch": {
+      "displayName": "Edit Batch"
+    },
+    "dinkster.image.pick_from_batch": {
+      "displayName": "Pick from Batch"
+    },
+    "dinkster.image.image_add_noise": {
+      "displayName": "Add Noise to Image"
+    },
+    "dinkster.image.image_stitch": {
+      "displayName": "Stitch"
+    },
+    "dinkster.image.mask_to_image": {
+      "displayName": "Convert Mask to Image"
+    },
+    "dinkster.image.invert_mask": {
+      "displayName": "Invert Mask"
+    },
+    "dinkster.image.morphology": {
+      "displayName": "Apply Morphology"
+    },
+    "dinkster.image.image_rgb_to_yuv": {
+      "displayName": "Image RGB to YUV"
+    },
+    "dinkster.image.image_yuv_to_rgb": {
+      "displayName": "Image YUV to RGB"
+    },
+    "dinkster.image.color_transfer": {
+      "displayName": "Transfer Color"
+    },
+    "dinkster.image.save_svg": {
+      "displayName": "Save SVG"
+    },
+    "dinkster.image.text_overlay": {
+      "displayName": "Draw Text Overlay"
+    },
+    "dinkster.video.deflicker": {
+      "displayName": "Video Deflicker"
+    },
+    "dinkster.video.concatenate_video": {
+      "displayName": "Concatenate Video"
+    },
+    "dinkster.video.create_video": {
+      "displayName": "Create Video"
+    },
+    "dinkster.video.frame_interpolate": {
+      "displayName": "Run Frame Interpolation Model"
+    },
+    "dinkster.video.frame_interpolation_model_loader": {
+      "displayName": "Load Frame Interpolation Model"
+    },
+    "dinkster.video.get_video_frames": {
+      "displayName": "Get Video Frames"
+    },
+    "dinkster.video.load_video": {
+      "displayName": "Load Video"
+    },
+    "dinkster.video.optical_flow_loader": {
+      "displayName": "Load Optical Flow Model"
+    },
+    "dinkster.video.orient_video": {
+      "displayName": "Orient Video"
+    },
+    "dinkster.video.save_video": {
+      "displayName": "Save Video"
+    },
+    "dinkster.video.trim_video": {
+      "displayName": "Trim Video"
+    },
+    "dinkster.video.video_info": {
+      "displayName": "Video Info"
+    },
+    "dinkster.audio.audio_adjust_volume": {
+      "displayName": "Adjust Audio Volume"
+    },
+    "dinkster.audio.join_audio": {
+      "displayName": "Join Audio"
+    },
+    "dinkster.audio.audio_info": {
+      "displayName": "Audio Info"
+    },
+    "dinkster.audio.fit_audio_to_length": {
+      "displayName": "Fit Audio to Length"
+    },
+    "dinkster.audio.audio_equalizer3_band": {
+      "displayName": "Audio Equalizer (3-Band)"
+    },
+    "dinkster.audio.audio_merge": {
+      "displayName": "Merge Audio"
+    },
+    "dinkster.audio.empty_audio": {
+      "displayName": "Empty Audio"
+    },
+    "dinkster.audio.join_audio_channels": {
+      "displayName": "Join Audio Channels"
+    },
+    "dinkster.audio.load_audio": {
+      "displayName": "Load Audio"
+    },
+    "dinkster.audio.record_audio": {
+      "displayName": "Record Audio"
+    },
+    "dinkster.audio.save_audio": {
+      "displayName": "Save Audio"
+    },
+    "dinkster.audio.split_audio_channels": {
+      "displayName": "Split Audio Channels"
+    },
+    "dinkster.audio.trim_audio": {
+      "displayName": "Trim Audio"
+    },
+    "dinkster.upscale.upscale_model_loader": {
+      "displayName": "Load Upscale Model"
+    },
+    "dinkster.upscale.image_upscale_with_model": {
+      "displayName": "Upscale Image (using Model)"
+    }
+  },
+  "searchTerms": {
+    "dinkster.image.porter_duff_image_composite": [
+      "alpha composite",
+      "blend modes",
+      "layer blend",
+      "transparency blend",
+      "PorterDuffImageComposite"
+    ],
+    "dinkster.image.split_image_with_alpha": [
+      "extract alpha",
+      "separate transparency",
+      "remove alpha",
+      "SplitImageWithAlpha"
+    ],
+    "dinkster.image.join_image_with_alpha": [
+      "add transparency",
+      "apply alpha",
+      "composite alpha",
+      "RGBA",
+      "JoinImageWithAlpha"
+    ],
+    "dinkster.image.image_sdr_to_hdr": [
+      "ImageSDRToHDR"
+    ],
+    "dinkster.image.image_color_space": [
+      "ImageColorSpace"
+    ],
+    "dinkster.image.image_invert": [
+      "ImageInvert"
+    ],
+    "dinkster.image.batch": [
+      "image",
+      "mask",
+      "video",
+      "Batch Images",
+      "Batch Masks",
+      "ImageBatch"
+    ],
+    "dinkster.image.empty_image": [
+      "EmptyImage"
+    ],
+    "dinkster.image.crop": [
+      "crop",
+      "cut",
+      "crop image",
+      "crop mask",
+      "crop video",
+      "image",
+      "mask",
+      "video",
+      "region",
+      "bounding box",
+      "crop to mask",
+      "crop by bounding boxes",
+      "inpaint crop"
+    ],
+    "dinkster.image.save_image": [
+      "save",
+      "save image",
+      "export image",
+      "output image",
+      "write image",
+      "download",
+      "SaveImage"
+    ],
+    "dinkster.image.painter": [
+      "Painter"
+    ],
+    "dinkster.image.load_image": [
+      "load image",
+      "open image",
+      "import image",
+      "image input",
+      "upload image",
+      "read image",
+      "image loader",
+      "LoadImage"
+    ],
+    "dinkster.image.load_images": [
+      "image folder",
+      "load directory",
+      "image files"
+    ],
+    "dinkster.image.image_blur": [
+      "ImageBlur"
+    ],
+    "dinkster.image.image_quantize": [
+      "ImageQuantize"
+    ],
+    "dinkster.image.image_sharpen": [
+      "ImageSharpen"
+    ],
+    "dinkster.image.canny": [
+      "edge detection",
+      "outline",
+      "contour detection",
+      "line art",
+      "Canny"
+    ],
+    "dinkster.image.image_histogram": [
+      "ImageHistogram"
+    ],
+    "dinkster.image.add_layer": [
+      "AddLayer"
+    ],
+    "dinkster.image.split_image_to_tile_list": [
+      "split image",
+      "tile image",
+      "slice image",
+      "SplitImageToTileList"
+    ],
+    "dinkster.image.image_merge_tile_list": [
+      "split image",
+      "tile image",
+      "slice image",
+      "ImageMergeTileList"
+    ],
+    "dinkster.image.edit_batch": [
+      "image",
+      "mask",
+      "video",
+      "Repeat Image Batch",
+      "RepeatImageBatch"
+    ],
+    "dinkster.image.pick_from_batch": [
+      "image",
+      "mask",
+      "video",
+      "Get Image from Batch",
+      "ImageFromBatch"
+    ],
+    "dinkster.image.image_add_noise": [
+      "ImageAddNoise"
+    ],
+    "dinkster.image.image_stitch": [
+      "ImageStitch"
+    ],
+    "dinkster.image.mask_to_image": [
+      "MaskToImage"
+    ],
+    "dinkster.image.invert_mask": [
+      "InvertMask"
+    ],
+    "dinkster.image.morphology": [
+      "erode",
+      "dilate",
+      "Morphology"
+    ],
+    "dinkster.image.image_rgb_to_yuv": [
+      "color space conversion",
+      "ImageRGBToYUV"
+    ],
+    "dinkster.image.image_yuv_to_rgb": [
+      "color space conversion",
+      "ImageYUVToRGB"
+    ],
+    "dinkster.image.color_transfer": [
+      "ColorTransfer"
+    ],
+    "dinkster.image.save_svg": [
+      "export vector",
+      "save vector graphics",
+      "SaveSVGNode"
+    ],
+    "dinkster.image.text_overlay": [
+      "text",
+      "label",
+      "caption",
+      "subtitle",
+      "watermark",
+      "title",
+      "addlabel",
+      "overlay",
+      "TextOverlay"
+    ],
+    "dinkster.video.concatenate_video": [
+      "ConcatenateVideo"
+    ],
+    "dinkster.video.create_video": [
+      "CreateVideo"
+    ],
+    "dinkster.video.frame_interpolate": [
+      "FrameInterpolate"
+    ],
+    "dinkster.video.frame_interpolation_model_loader": [
+      "FrameInterpolationModelLoader"
+    ],
+    "dinkster.video.get_video_frames": [
+      "GetVideoComponents",
+      "SampleVideoFrame"
+    ],
+    "dinkster.video.load_video": [
+      "LoadVideo"
+    ],
+    "dinkster.video.optical_flow_loader": [
+      "OpticalFlowLoader"
+    ],
+    "dinkster.video.orient_video": [
+      "flip video",
+      "rotate video",
+      "orient video",
+      "mirror video",
+      "quarter turn",
+      "transpose video"
+    ],
+    "dinkster.video.save_video": [
+      "SaveVideo",
+      "SaveWEBM"
+    ],
+    "dinkster.video.trim_video": [
+      "trim video",
+      "trim video duration",
+      "cut video",
+      "skip first frames",
+      "frame load cap",
+      "start time",
+      "video slice",
+      "crop video temporal",
+      "trim video advanced"
+    ],
+    "dinkster.video.video_info": [
+      "VHS_VideoInfo"
+    ],
+    "dinkster.audio.audio_adjust_volume": [
+      "AudioAdjustVolume"
+    ],
+    "dinkster.audio.join_audio": [
+      "AudioConcat",
+      "Concatenate Audio"
+    ],
+    "dinkster.audio.audio_equalizer3_band": [
+      "AudioEqualizer3Band"
+    ],
+    "dinkster.audio.audio_merge": [
+      "AudioMerge"
+    ],
+    "dinkster.audio.empty_audio": [
+      "EmptyAudio"
+    ],
+    "dinkster.audio.join_audio_channels": [
+      "JoinAudioChannels"
+    ],
+    "dinkster.audio.load_audio": [
+      "LoadAudio"
+    ],
+    "dinkster.audio.record_audio": [
+      "RecordAudio"
+    ],
+    "dinkster.audio.save_audio": [
+      "SaveAudio",
+      "SaveAudioAdvanced",
+      "SaveAudioMP3",
+      "SaveAudioOpus"
+    ],
+    "dinkster.audio.split_audio_channels": [
+      "SplitAudioChannels"
+    ],
+    "dinkster.audio.trim_audio": [
+      "TrimAudioDuration"
+    ],
+    "dinkster.upscale.upscale_model_loader": [
+      "UpscaleModelLoader"
+    ],
+    "dinkster.upscale.image_upscale_with_model": [
+      "ImageUpscaleWithModel",
+      "upscale",
+      "super resolution"
+    ]
+  }
+}

@@ -20,13 +20,13 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_latent,
 )
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_inference_wire.latents import MultiStreamLatent
-from dinkster_latent.video_latent_ops import (
+from dinkster_core.latent.video_latent_ops import (
     NormalizeVideoLatentStart,
     TrimVideoLatent,
 )
-from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
+from dinkster_graph import Graph, GraphNode, Link
+from dinkster_inference_wire.latents import MultiStreamLatent
+from dinkster_model_families.ltx.video_latent_ops import LTXVFreezeLatent
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
@@ -34,8 +34,8 @@ from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
     from dinkster_api.v1 import initialize_inference_process
-    from dinkster_latent.image_dimensions import GetLatentSize
-    from dinkster_misc_models.ar_video import ARVideoI2V
+    from dinkster_core.latent.image_dimensions import GetLatentSize
+    from dinkster_model_families.misc_models.ar_video import ARVideoI2V
 
     initialize_inference_process()
     from dinkster_inference.model_patcher import CoreModelPatcher
@@ -338,14 +338,10 @@ def test_ordinary_manifest_executes_video_latent_transforms_twice(
                 encoding="ascii",
             )
             for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-                ("dinkster-image", "dinkster_image"),
+                ("dinkster-core", "dinkster_core"),
+                ("dinkster-media", "dinkster_media"),
                 ("dinkster-utilities", "dinkster_utilities"),
-                ("dinkster-video", "dinkster_video"),
-                ("dinkster-models", "dinkster_models"),
-                ("dinkster-llm", "dinkster_llm"),
-                ("dinkster-ltx", "dinkster_ltx"),
+                ("dinkster-model-families", "dinkster_model_families"),
             ):
                 await composer.add_pack(
                     _installed_pack_spec(identity, module, in_process=in_process)

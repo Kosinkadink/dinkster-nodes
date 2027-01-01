@@ -19,7 +19,7 @@ from dinkster_api.v1 import AUDIO_TYPE, Record
 from dinkster_assets import AssetError, AssetIntegrityError, AssetRef, AssetVault, digest_bytes
 from dinkster_assets.audio import bind_audio_value, register_audio_value_type
 from dinkster_assets.value import value_asset_references
-from dinkster_audio.audio_save import SaveAudio
+from dinkster_media.audio.audio_save import SaveAudio
 from dinkster_schema.reporting import capture_saved_artifacts
 from dinkster_values import TypeRegistry
 from dinkster_values.audio_codec import (
@@ -874,7 +874,7 @@ def test_audio_pack_registration_preserves_first_authority(
     else:
         original = None
     manifest = load_manifest(
-        Path(__file__).parents[1] / "packages/dinkster-nodes-audio/dinkster-pack.toml"
+        Path(__file__).parents[1] / "packages/dinkster-nodes-media/dinkster-pack.toml"
     )
     assert manifest.types_entry is not None
     register = resolve_entry(manifest.types_entry)
@@ -900,7 +900,7 @@ def test_audio_pack_registration_is_torch_free() -> None:
             sys.executable,
             "-c",
             "import sys; from dinkster_api.v1 import AUDIO_TYPE, TypeRegistry; "
-            "from dinkster_audio import register_types; "
+            "from dinkster_media import register_types; "
             "registry=TypeRegistry(); register_types(registry); "
             "assert AUDIO_TYPE in registry; assert 'torch' not in sys.modules; "
             "assert 'dinkster_inference' not in sys.modules",

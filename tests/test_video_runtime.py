@@ -53,11 +53,11 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
     from dinkster_caches import MemoryLRUCache
     from dinkster_engine import Engine
     from dinkster_graph import Graph, GraphNode, Link
+    from dinkster_media.video import register_types
+    from dinkster_media.video.video_frames import GetVideoFrames
+    from dinkster_media.video.video_load import LoadVideo
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_values import register_core_types
-    from dinkster_video import register_types
-    from dinkster_video.video_frames import GetVideoFrames
-    from dinkster_video.video_load import LoadVideo
     from dinkster_video_runtime import disassemble_video
     from dinkster_workers import InProcessWorker
 
@@ -106,10 +106,10 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
 
 
 def test_native_video_chain_matches_across_worker_shared_memory() -> None:
+    from dinkster_media.video import NODES, register_types
     from dinkster_protocol import Invocation
     from dinkster_schema import build_node_types
     from dinkster_values import register_core_types
-    from dinkster_video import NODES, register_types
     from dinkster_workers import BoundaryDiagnostic, InProcessWorker, IsolatedWorker
 
     source = video_from_source(_source(depth=10))
@@ -146,7 +146,7 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
         expected = await run(InProcessWorker(build_node_types(NODES), registry))
         diagnostics: list[BoundaryDiagnostic] = []
         manifest = (
-            Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-video/dinkster-pack.toml"
+            Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-media/dinkster-pack.toml"
         )
         worker = IsolatedWorker(
             manifest, registry, shm_threshold=64, on_diagnostic=diagnostics.append
@@ -177,10 +177,10 @@ def test_video_imports_preserve_consecutive_frames(
     from dinkster_caches import MemoryLRUCache
     from dinkster_engine import Engine
     from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_media.video import NODES, register_types
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_utilities import NODES as UTILITY_NODES
     from dinkster_values import register_core_types
-    from dinkster_video import NODES, register_types
     from dinkster_video_runtime import disassemble_video
     from dinkster_workers import InProcessWorker
 

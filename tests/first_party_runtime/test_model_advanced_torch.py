@@ -18,7 +18,7 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
 )
-from dinkster_models.model_advanced import (
+from dinkster_core.models.model_advanced import (
     ModelAttentionBackend,
     ModelComputeDtype,
     ModelNoiseScale,

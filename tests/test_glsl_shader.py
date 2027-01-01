@@ -4,14 +4,15 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO, Never, cast
 
 import numpy as np
 import pytest
 from dinkster_api.v1 import Item, Members, Record
-from dinkster_image.ported import glsl as glsl_module
-from dinkster_image.ported.glsl import DEFAULT_FRAGMENT_SHADER, NativeGlslShader
+from dinkster_media.image.ported import glsl as glsl_module
+from dinkster_media.image.ported.glsl import DEFAULT_FRAGMENT_SHADER, NativeGlslShader
 from numpy.lib.format import write_array_header_1_0
 
 
@@ -26,6 +27,12 @@ def _outputs(batch: int, height: int, width: int) -> tuple[np.ndarray, ...]:
     )
 
 
+def _renderer_unavailable(reason: str) -> Never:
+    if sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 def _run_angle_renderer_or_skip(
     request: Path,
     expected_shape: tuple[int, int, int, int],
@@ -34,7 +41,7 @@ def _run_angle_renderer_or_skip(
         return glsl_module._run_isolated_renderer(request, expected_shape)
     except RuntimeError as exc:
         if str(exc).startswith("GLSL shader execution is unavailable:"):
-            pytest.skip(str(exc))
+            _renderer_unavailable(str(exc))
         raise
 
 
@@ -103,7 +110,7 @@ def test_parent_translates_child_refusals(
         (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
         return subprocess.CompletedProcess([], 2, "", "")
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", run)
     with pytest.raises(error_type, match=message):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -115,7 +122,7 @@ def test_parent_translates_child_timeout(monkeypatch: pytest.MonkeyPatch, tmp_pa
     def timeout(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(["python"], 30)
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", timeout)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", timeout)
     with pytest.raises(RuntimeError, match="exceeded 30 seconds"):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -137,7 +144,7 @@ def test_parent_refuses_unbounded_child_output_before_loading(
             file.write(bytes(16))
         return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_media.image.ported.glsl.subprocess.run", run)
     monkeypatch.setattr(
         np,
         "load",
@@ -175,7 +182,7 @@ def test_parent_reads_from_validated_descriptor_when_output_path_is_replaced(
 def test_angle_child_renders_mrt_multipass_and_typed_uniforms(tmp_path: Path) -> None:
     missing = [name for name in ("comfy_angle", "OpenGL") if importlib.util.find_spec(name) is None]
     if missing:
-        pytest.skip(f"ANGLE dependencies unavailable: {', '.join(missing)}")
+        _renderer_unavailable(f"ANGLE dependencies unavailable: {', '.join(missing)}")
     source = """#version 300 es
 #pragma passes 2
 precision highp float;
@@ -233,7 +240,7 @@ void main() {
 def test_angle_child_expands_single_channel_images_to_grayscale(tmp_path: Path) -> None:
     missing = [name for name in ("comfy_angle", "OpenGL") if importlib.util.find_spec(name) is None]
     if missing:
-        pytest.skip(f"ANGLE dependencies unavailable: {', '.join(missing)}")
+        _renderer_unavailable(f"ANGLE dependencies unavailable: {', '.join(missing)}")
     grayscale = np.asarray([[[[0.1], [0.7]]]], dtype=np.float32)
     request = glsl_module._write_request(
         tmp_path,

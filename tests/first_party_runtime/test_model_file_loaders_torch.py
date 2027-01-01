@@ -258,7 +258,7 @@ HOST_NODES = (LoaderSource, LoaderInspect, LoaderOutputInspect, CheckpointVarian
 def test_ltx_audio_vae_loader_filters_checkpoint_and_validates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid: bool
 ) -> None:
-    from dinkster_ltx import model_file_loaders as loaders
+    from dinkster_model_families.ltx import model_file_loaders as loaders
 
     initialize_inference_process()
     from dinkster_inference import sd

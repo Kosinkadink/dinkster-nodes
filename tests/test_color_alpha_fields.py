@@ -14,10 +14,10 @@ import torch
 from dinkster_3d.mesh_render import RenderMesh
 from dinkster_3d.splat_render import RenderSplat
 from dinkster_api.v1 import ColorWidget, Input, Node, Record, TriangleMeshBatch
-from dinkster_image.drawing import DrawMask, DrawText, MakeImage
-from dinkster_image.ported.image_file_tools import Painter
-from dinkster_image.ported.text_overlay import TextOverlay
-from dinkster_image.pose import RenderPose
+from dinkster_media.image.drawing import DrawMask, DrawText, MakeImage
+from dinkster_media.image.ported.image_file_tools import Painter
+from dinkster_media.image.ported.text_overlay import TextOverlay
+from dinkster_media.image.pose import RenderPose
 from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
 from dinkster_utilities.color_resolution import ColorToRGBInt
 from dinkster_values.colors import fit_color

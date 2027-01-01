@@ -64,10 +64,10 @@ def values_url(node_id: str, output_id: str = "out", job_id: str = "j1", **extra
 
 def test_values_endpoint_layer_document_rendition(monkeypatch: pytest.MonkeyPatch) -> None:
     import numpy as np
-    from dinkster_image import register_types
     from dinkster_image_document.compat import from_comfy_layers, register_comfy_layers
     from dinkster_image_document.document import ImageDocument
     from dinkster_image_document.format import IMAGE_DOCUMENT_MEDIA_TYPE
+    from dinkster_media.image import register_types
 
     pixels = np.array([[[[1, 0, 0, 1], [0, 1, 0, 0.5]]]], dtype=np.float32)
     document = from_comfy_layers({"version": 1, "layers": [{"image": pixels}], "canvas": (2, 1)})
@@ -157,8 +157,8 @@ def test_values_endpoint_omits_original_rendition_for_component_video() -> None:
         VIDEO_TYPE,
         Output,
     )
-    from dinkster_video import register_types as register_video_types
-    from dinkster_video.video_components import CreateVideo
+    from dinkster_media.video import register_types as register_video_types
+    from dinkster_media.video.video_components import CreateVideo
 
     class ComponentVideo(Node):
         @classmethod

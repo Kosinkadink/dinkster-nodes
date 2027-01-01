@@ -1,0 +1,116 @@
+[pack]
+name = "dinkster-core"
+version = "0.0.1"
+engine = ">=0.0.28,<0.1"
+publisher = "dinkster"
+namespaces = [
+    "dinkster.models",
+    "devices",
+    "dinkster.conditioning",
+    "dinkster.latent",
+    "dinkster.sampling",
+]
+requires = [
+    "comfy-kitchen",
+    "dinkster-inference>=0.1.22",
+    "dinkster-pack-helpers>=0.0.49,<1",
+    "numpy>=1.26",
+    "safetensors",
+    "torch",
+    "tqdm",
+]
+
+[pack.sandbox]
+gpu = true
+
+[pack.contracts]
+host = "dinkster-pack-host/1"
+api = "dinkster-api/v1"
+
+[pack.entry]
+nodes = "dinkster_core:NODES"
+types = "dinkster_core:register_types"
+choices = "dinkster_core.models.device_routing:device_choices"
+telemetry = "dinkster_core.models.memory_telemetry:vram_telemetry_snapshot"
+consumers = "dinkster_core.conditioning:consumers"
+reservations = "dinkster_core:plan_reservations"
+
+[[pack.removed]]
+from = "CheckpointLoader"
+note = "Removed. Use Load Checkpoint with a self-describing checkpoint; a separate config cannot be carried over."
+
+[[pack.removed]]
+from = "DiffusersLoader"
+note = "Removed. Load Diffusers Model has no replacement for model folders. Use a checkpoint with Load Checkpoint."
+
+[[pack.removed]]
+from = "ControlNetApply"
+note = "Removed. Use Apply ControlNet and wire both positive and negative conditioning; the old negative-side behavior cannot be carried over."
+
+[[pack.removed]]
+from = "PerpNeg"
+note = "Removed. Use Perp-Neg Guider with a custom sampler."
+
+[[pack.blueprints]]
+id = "sampler-custom"
+name = "Sampler Custom"
+replaces = "dinkster.sampling.sampler_custom"
+file = "blueprints/sampler-custom.json"
+tags = [
+    "SamplerCustom",
+    "sampling",
+]
+boundary_inputs = [
+    "MODEL",
+    "CONDITIONING",
+    "SAMPLER",
+    "SIGMAS",
+    "LATENT",
+]
+boundary_outputs = [
+    "LATENT",
+]
+
+[[pack.blueprints]]
+id = "k-sampler"
+name = "KSampler"
+replaces = "dinkster.sampling.k_sampler"
+unless_nodes = [
+    "dinkster.minimax.apply_h3_control_latent",
+    "dinkster.minimax.load_native_h3",
+]
+file = "blueprints/k-sampler.json"
+tags = [
+    "K Sampler",
+    "sampling",
+    "denoise",
+    "txt2img",
+    "img2img",
+]
+boundary_inputs = [
+    "MODEL",
+    "CONDITIONING",
+    "LATENT",
+]
+boundary_outputs = [
+    "LATENT",
+]
+
+[[pack.blueprints]]
+id = "k-sampler-advanced"
+name = "KSampler Advanced"
+replaces = "dinkster.sampling.k_sampler_advanced"
+file = "blueprints/k-sampler-advanced.json"
+tags = [
+    "KSamplerAdvanced",
+    "K Sampler (Advanced)",
+    "sampling",
+]
+boundary_inputs = [
+    "MODEL",
+    "CONDITIONING",
+    "LATENT",
+]
+boundary_outputs = [
+    "LATENT",
+]

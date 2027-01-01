@@ -6,7 +6,7 @@ import pytest
 from dinkster_api.v1 import (
     Record,
 )
-from dinkster_image.ported.post_processing import (
+from dinkster_media.image.ported.post_processing import (
     ColorTransfer,
 )
 
@@ -16,7 +16,7 @@ def test_color_transfer_identity_strength_does_not_materialize_the_reference(
 ) -> None:
     target = object()
     monkeypatch.setattr(
-        "dinkster_image.ported.post_processing.materialize_image", lambda value: value
+        "dinkster_media.image.ported.post_processing.materialize_image", lambda value: value
     )
     assert (
         ColorTransfer.execute(

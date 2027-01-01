@@ -18,9 +18,9 @@ from dinkster_api.v1 import (
     schema_to_wire,
 )
 from dinkster_assets import AssetError, digest_bytes
+from dinkster_core.models import NODES
+from dinkster_core.models import model_selections as loaders
 from dinkster_graph import Graph, GraphNode, TypedLiteral
-from dinkster_models import NODES
-from dinkster_models import model_selections as loaders
 from dinkster_server.preflight import bind_model_names
 from dinkster_workers import load_manifest
 
@@ -98,8 +98,8 @@ def test_native_selection_schema_roundtrip_and_registration():
         assert isinstance(widget, AssetWidget) and widget.selection
         assert not schema.idempotent
         assert node in NODES
-    manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
-    assert manifest.namespaces == ("dinkster.models", "devices")
+    manifest = load_manifest("packages/dinkster-nodes-core/dinkster-pack.toml")
+    assert {"dinkster.models", "devices"} <= set(manifest.namespaces)
     assert all(node.schema().node_type.startswith("dinkster.models.") for node in NODES)
 
 

@@ -13,6 +13,26 @@ from dinkster_workers import load_manifest
 from dinkster_workers.manifest import resolve_entry
 
 
+def test_media_and_void_share_engine_owned_optical_flow() -> None:
+    model = object()
+    codecs = []
+    for unit in ("media", "model-families"):
+        manifest = load_manifest(Path(f"packages/dinkster-nodes-{unit}/dinkster-pack.toml"))
+        assert manifest.types_entry is not None
+        register = resolve_entry(manifest.types_entry)
+        assert callable(register)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        with registry.registering_pack(
+            manifest.execution_id, manifest.type_namespaces, allow_bare=True
+        ):
+            register(registry)
+        assert registry.owner_of("OPTICAL_FLOW") == "core"
+        codecs.append(registry.spec("OPTICAL_FLOW"))
+    producer, consumer = codecs
+    assert consumer.decode(producer.encode(model)) is model
+
+
 @pytest.mark.parametrize(
     "manifest_path", sorted(Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"))
 )

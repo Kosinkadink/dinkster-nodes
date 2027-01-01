@@ -8,18 +8,18 @@ import torch
 import torch.nn.functional as F
 from dinkster_3d.mesh_view_bake import BakeTextureFromViews
 from dinkster_api.v1 import Item, Members, Record, Region, RegionItem, Regions, TriangleMeshBatch
+from dinkster_core.latent.image_dimensions import GetLatentSize
+from dinkster_core.latent.post_processing import BatchLatentsNode
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
-from dinkster_image.layers_from_bounding_boxes import LayersFromBoundingBoxes
-from dinkster_image.media_batch import Batch
-from dinkster_image.media_lists import ListToBatch
-from dinkster_image.paste import CompositeImages, PasteBack
-from dinkster_image.ported.compositing import PorterDuffImageComposite
-from dinkster_image.ported.image_file_tools import Painter
-from dinkster_image.ported.image_layers import AddLayer
-from dinkster_image.size import ImageInfo
-from dinkster_latent.image_dimensions import GetLatentSize
-from dinkster_latent.post_processing import BatchLatentsNode
+from dinkster_media.image.layers_from_bounding_boxes import LayersFromBoundingBoxes
+from dinkster_media.image.media_batch import Batch
+from dinkster_media.image.media_lists import ListToBatch
+from dinkster_media.image.paste import CompositeImages, PasteBack
+from dinkster_media.image.ported.compositing import PorterDuffImageComposite
+from dinkster_media.image.ported.image_file_tools import Painter
+from dinkster_media.image.ported.image_layers import AddLayer
+from dinkster_media.image.size import ImageInfo
 from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_image_channels,
@@ -29,6 +29,8 @@ from dinkster_pack_helpers.batch_resize import (
 from dinkster_schema.flatten import flatten_body
 from dinkster_schema.nest import nest_inputs
 from PIL import Image
+
+from tests.lanczos import lanczos_pixels
 
 
 def test_imported_batches_preserve_source_filtering_and_every_frame() -> None:
@@ -213,18 +215,16 @@ def test_full_precision_lanczos_keeps_float_planes_and_ordinary_lanczos_pixels()
         np.testing.assert_array_equal(matched_picture, expected.movedim(1, -1).numpy())
         np.testing.assert_array_equal(matched_mask, expected[:, 0].numpy())
     torch.testing.assert_close(source, original, rtol=0, atol=0)
-    # Ordinary Lanczos still follows Pillow's byte RGBA path, including alpha premultiplication.
+    # Ordinary Lanczos filters associated color and clamps after restoring straight alpha.
     rgba = torch.from_numpy(np.stack((pattern, 1 - pattern, pattern / 3, pattern / 2), axis=0))[
         None
     ]
-    byte_input = (rgba[0].movedim(0, -1).numpy() * 255).astype(np.uint8)
-    expected_bytes = np.array(Image.fromarray(byte_input).resize((11, 7), Image.Resampling.LANCZOS))
+    original_rgba = rgba.clone()
     ordinary = resize_spatial(
         rgba, (7, 11), Record("resize to the first", {"method": "lanczos", "fit": "stretch"})
     )
-    np.testing.assert_array_equal(
-        ordinary[0].movedim(0, -1).numpy(), expected_bytes.astype(np.float32) / 255
-    )
+    torch.testing.assert_close(ordinary, lanczos_pixels(original_rgba, 7, 11), rtol=0, atol=0)
+    assert torch.equal(rgba, original_rgba)
 
 
 def test_missing_alpha_is_solid_and_existing_alpha_is_unchanged() -> None:
@@ -547,13 +547,9 @@ def test_painter_matches_the_first_painting_and_preserves_composited_alpha() -> 
     ).nodes["paint"]
     assert isinstance(migrated, GraphNode)
     inputs: Any = nest_inputs(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    resized = lanczos_pixels(source.movedim(-1, 1), 3, 5).movedim(1, -1)
     actual: Any = Painter.execute(**inputs)
-    resized = torch.from_numpy(
-        np.array(Image.fromarray(byte_painting).resize((5, 3), Image.Resampling.LANCZOS)).astype(
-            np.float32
-        )
-        / 255
-    )[None]
+    np.testing.assert_array_equal(source[0].numpy(), byte_painting.astype(np.float32) / 255)
     alpha = resized[..., 3:4]
     expected = resized[..., :3] * alpha + base[:1, ..., :3] * (1 - alpha)
     torch.testing.assert_close(actual["IMAGE"], expected, rtol=0, atol=0)
