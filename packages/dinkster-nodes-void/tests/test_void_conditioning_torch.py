@@ -10,6 +10,7 @@ then repeat the last encoded frame or truncate to match the target time.
 from __future__ import annotations
 
 import torch
+from dinkster_void._void_noise_warp import get_noise_from_video
 from dinkster_void.void_conditioning import (
     VOIDQuadmaskPreprocess,
     VOIDWarpedNoiseSource,
@@ -49,3 +50,34 @@ def test_warped_noise_source_returns_independent_cpu_noise() -> None:
     first.zero_()
     torch.testing.assert_close(noise.generate_noise(None), source, rtol=0, atol=0)
     assert source.flatten()[-1] == 47
+
+
+def test_warped_noise_draws_fresh_noise_without_reading_the_global_stream() -> None:
+    frames = torch.zeros(3, 16, 16, 3, dtype=torch.uint8)
+
+    def shift_right(previous: torch.Tensor, current: torch.Tensor) -> torch.Tensor:
+        flow = torch.zeros(2, *previous.shape[-2:])
+        flow[0] = 1.0
+        return flow
+
+    def run() -> torch.Tensor:
+        return get_noise_from_video(
+            frames,
+            shift_right,  # type: ignore[arg-type]
+            noise_channels=4,
+            resize_flow=4,
+            downscale_factor=2,
+            device="cpu",
+        )
+
+    torch.manual_seed(5)
+    before = torch.get_rng_state()
+    first, second = run(), run()
+    assert torch.equal(torch.get_rng_state(), before)
+    assert first.shape == (3, 16, 16, 4)
+    assert not torch.equal(first, second)
+    for noise in (first, second):
+        # Warping moves the field and regaussianizing fills what it uncovers, so every
+        # frame stays unit gaussian and the later frames differ from the first.
+        assert 0.8 < float(noise.std()) < 1.2
+        assert not torch.equal(noise[1], noise[0])
