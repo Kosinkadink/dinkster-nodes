@@ -1,10 +1,17 @@
-# dinkster-nodes-remote
+# Partner Nodes (`dinkster-nodes-remote`)
 
-This [Dinkster](https://github.com/Kosinkadink/Dinkster) client pack discovers
-remote nodes. [Installing or updating the pack](../../README.md#find-and-update-packs)
+Partner Nodes is the [Dinkster](https://github.com/Kosinkadink/Dinkster) client
+for nodes that run on partner services. The pack contains no node
+implementations: it loads a catalog from the Dinkster gateway and exposes each
+entry as a `dinkster.remote.*` node. The pack name is `dinkster-nodes-remote`,
+and the editor shows it as Partner Nodes. It is one of the seven default packs.
+
+[Installing or updating the pack](../../README.md#find-and-update-packs)
 does not grant service access. An empty catalog can leave the pack installed
 with no visible nodes. Check the selected service environment and sign-in
 before reinstalling. Running a remote node can send input assets to the gateway.
+
+## What the client does
 
 The [manifest](dinkster-pack.toml) and [client tests](tests/test_remote_nodes.py)
 describe this checkout. Available operations depend on the installed engine,
@@ -30,6 +37,8 @@ The engine supplies resolved addresses from its service table and the expected
 unauthenticated gateway environment document. A mismatch or unavailable document
 disables remote nodes, including cached nodes; a subsequent valid document permits
 recovery. QA invocation errors explicitly name QA services.
+
+## Configuration
 
 `dinkster-serve` accepts:
 
@@ -61,6 +70,8 @@ are refused before network use; the pack does not implement their signing
 protocol. Catalog and result-download requests also stop if the active
 credential becomes invalid.
 
+## Partner operations
+
 An engine-bound partner operation uses a separate path without reading bearer
 files. The engine owns the destination, run authority and stable invocation
 identity. The worker can submit its invocation, poll or cancel its job, and
@@ -81,3 +92,8 @@ fake mode (explicit fake, or an unset mode under QA). Invalid values fail pack
 configuration. Both controls are read at process startup, not from node inputs,
 and are sent only on job submissions, including retries. They do not change the
 catalog, project or saved workflow and never grant real-partner permission.
+
+## Credits
+
+The nodes this pack shows come from the gateway catalog. See
+[Credits](../../CREDITS.md) for the other packs.
