@@ -45,6 +45,8 @@ from dinkster_workers.saved_artifacts import SavedArtifactAuthority
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
+from tests.lanczos import lanczos_pixels
+
 
 @pytest.fixture(autouse=True)
 def _invocation_artifacts() -> Iterator[None]:
@@ -404,6 +406,7 @@ def test_load_images_masks_follow_files_and_batch_fitting(
 def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    originals = []
     for index, (width, height) in enumerate(((4, 2), (8, 4), (4, 2))):
         y, x = np.indices((height, width))
         rgba = np.stack(
@@ -415,24 +418,37 @@ def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
             ),
             axis=-1,
         ).astype(np.uint8)
+        originals.append(torch.from_numpy(rgba).float() / 255)
         Image.fromarray(rgba).save(tmp_path / f"{index:02}.png")
     _mount(tmp_path, monkeypatch)
     result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
-    # Pinned VHS 775ae691 folder-loader output, including Pillow's RGBA filtering.
-    expected = (
-        np.array(
-            [
-                [[132, 125, 154], [139, 142, 170], [127, 150, 130], [122, 88, 56]],
-                [[165, 114, 188], [72, 91, 112], [111, 146, 63], [104, 159, 92]],
-            ],
-            dtype=np.float32,
+    if hasattr(torch.ops.aten, "_upsample_lanczos2d_aa"):
+        middle = lanczos_pixels(originals[1].movedim(-1, 0)[None], 2, 4)[0].movedim(0, -1)
+    else:
+        # Pinned VHS 775ae691 folder-loader output for Pillow's byte RGBA path.
+        middle = (
+            torch.tensor(
+                [
+                    [
+                        [132, 125, 154, 71],
+                        [139, 142, 170, 186],
+                        [127, 150, 130, 98],
+                        [122, 88, 56, 121],
+                    ],
+                    [
+                        [165, 114, 188, 145],
+                        [72, 91, 112, 168],
+                        [111, 146, 63, 80],
+                        [104, 159, 92, 195],
+                    ],
+                ],
+                dtype=torch.float32,
+            )
+            / 255
         )
-        / 255
-    )
-    opacity = np.array([[71, 186, 98, 121], [145, 168, 80, 195]], dtype=np.float32) / 255
-    np.testing.assert_array_equal(result["images"][1, ..., :3].numpy(), expected)
-    np.testing.assert_array_equal(result["images"][1, ..., 3].numpy(), opacity)
-    np.testing.assert_array_equal(result["masks"][1].numpy(), 1 - opacity)
+    expected = torch.stack((originals[0], middle, originals[2]))
+    torch.testing.assert_close(result["images"], expected, rtol=0, atol=0)
+    torch.testing.assert_close(result["masks"], 1 - expected[..., 3], rtol=0, atol=0)
     with use_needed_outputs(("load_as.images",)):
         unwired = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
     np.testing.assert_array_equal(unwired["images"].numpy(), result["images"].numpy())

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -11,14 +10,13 @@ from dinkster_api.v1 import initialize_inference_process
 from dinkster_model_families.ltx.ltx_dual_cfg import LTXVDualCFGGuider
 
 initialize_inference_process()
-samplers = importlib.import_module("dinkster_inference.samplers")
+ModelPatcher = importlib.import_module("dinkster_inference.model_patcher").ModelPatcher
 NestedTensor = importlib.import_module("dinkster_inference.nested_tensor").NestedTensor
 
 
 def guider(video_cfg: float, audio_cfg: float):
-    model = SimpleNamespace(
-        model_options={"transformer_options": {"keep": 19}}, is_dynamic=lambda: False
-    )
+    model = ModelPatcher(torch.nn.Module(), torch.device("cpu"), torch.device("cpu"))
+    model.model_options["transformer_options"]["keep"] = 19
     positive = [[torch.tensor([[3.0]]), {"tag": "positive"}]]
     negative = [[torch.tensor([[-2.0]]), {"tag": "negative"}]]
     value = LTXVDualCFGGuider.execute(

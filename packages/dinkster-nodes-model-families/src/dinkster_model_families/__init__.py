@@ -20,6 +20,7 @@ from . import (
 from .llm.qwen3 import plan_reservations as qwen3_reservations
 from .minimax.native import plan_reservations as native_reservations
 
+NATIVE_ONLY = (*llm.NATIVE_ONLY, *minimax.NATIVE_ONLY)
 NODES = (
     *models_3d.NODES,
     *audio_models.NODES,

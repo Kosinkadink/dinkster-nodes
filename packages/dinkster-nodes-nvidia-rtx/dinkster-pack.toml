@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-nvidia-rtx"
-version = "0.0.2"
-engine = ">=0.0.20,<0.1"
+version = "0.0.3"
+engine = ">=0.0.28,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.nvidia.rtx"]
 requires = [

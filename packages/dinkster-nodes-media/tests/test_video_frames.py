@@ -24,7 +24,8 @@ from dinkster_media.video.video_load import LoadVideo
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.formula import FormulaScope, FormulaValues, parse_formula
 from dinkster_schema.reporting import use_reporter
-from PIL import Image
+
+from tests.lanczos import lanczos_pixels
 
 
 def test_custom_fit_starts_from_the_last_named_rule() -> None:
@@ -46,6 +47,11 @@ def test_custom_fit_starts_from_the_last_named_rule() -> None:
         assert tuple(values[field] for field in fields) == expected
 
 
+def _lanczos(pixels: np.ndarray, width: int, height: int) -> np.ndarray:
+    frames = torch.from_numpy(pixels.copy()).movedim(-1, 1).float() / 255
+    return lanczos_pixels(frames, height, width).movedim(1, -1).numpy()
+
+
 def test_fit_rule_follows_selection_and_trims_the_end() -> None:
     images = np.broadcast_to(
         np.arange(50, dtype=np.uint8)[:, None, None, None] * 4, (50, 20, 28, 3)
@@ -54,7 +60,7 @@ def test_fit_rule_follows_selection_and_trims_the_end() -> None:
     result = GetVideoFrames.execute(video=source, fit_to=Record("Wan", {}))
     assert result["images"].shape == (49, 24, 32, 3)
     np.testing.assert_array_equal(
-        image_input(result["images"])[:, 0, 0, 0], np.arange(49, dtype=np.float32) * 4 / 255
+        image_input(result["images"]), _lanczos(images[:49, :, 1:-1], 32, 24)
     )
     selected = GetVideoFrames.execute(
         video=source,
@@ -65,7 +71,7 @@ def test_fit_rule_follows_selection_and_trims_the_end() -> None:
     )
     assert selected["images"].shape == (8, 21, 28, 3)
     np.testing.assert_array_equal(
-        image_input(selected["images"])[:, 0, 0, 0], np.arange(2, 18, 2, dtype=np.float32) * 4 / 255
+        image_input(selected["images"]), _lanczos(images[2:18:2, :, 1:-1], 28, 21)
     )
     assert selected["frame_count"] == 8
     with pytest.raises(ValueError, match=r"^The video has too few frames for this rule\.$"):
@@ -198,17 +204,8 @@ def test_load_video_resizes_once_after_sizing_and_model_rounding(
             },
         ),
     )
-    expected = (
-        np.stack(
-            [
-                np.array(
-                    Image.fromarray(pixels[i]).crop(crop).resize(size, Image.Resampling.LANCZOS)
-                )
-                for i in indices
-            ]
-        ).astype(np.float32)
-        / 255
-    )
+    left, top, right, bottom = crop
+    expected = _lanczos(pixels[indices, top:bottom, left:right], *size)
     np.testing.assert_array_equal(image_input(result["frames"]["images"]), expected)
     np.testing.assert_array_equal(
         image_input(disassemble_video(result["video"])["images"]), expected

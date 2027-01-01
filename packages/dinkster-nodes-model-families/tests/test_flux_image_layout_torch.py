@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import Region, RegionItem, Regions
 from dinkster_model_families.flux.flux_image_layout import Flux3LayoutPrompt, FluxKontextImageScale
-from PIL import Image
+
+from tests.lanczos import lanczos_pixels
 
 
 @pytest.mark.parametrize(
@@ -22,15 +22,9 @@ def test_flux_image_scale_preserves_preferred_geometry_and_lanczos_pixels(
     scaled: Any = FluxKontextImageScale.execute(image=image.numpy())["IMAGE"]
     assert torch.equal(image, source)
     assert scaled.shape == (1, target_height, target_width, 3)
-    pixels = np.clip(255 * source[0, :, crop_left:crop_right].numpy(), 0, 255).astype(np.uint8)
-    expected = (
-        np.asarray(
-            Image.fromarray(pixels).resize((target_width, target_height), Image.Resampling.LANCZOS),
-            dtype=np.float32,
-        )
-        / 255
-    )
-    torch.testing.assert_close(scaled[0], torch.from_numpy(expected), rtol=0, atol=0)
+    crop = source[:, :, crop_left:crop_right].movedim(-1, 1)
+    expected = lanczos_pixels(crop, target_height, target_width).movedim(1, -1)
+    torch.testing.assert_close(scaled, expected, rtol=0, atol=0)
 
 
 def test_flux_layout_preserves_order_quoting_and_original_prompt() -> None:
