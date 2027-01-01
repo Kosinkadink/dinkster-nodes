@@ -12,44 +12,15 @@ resolution-markers = [
 [manifest]
 members = [
     "dinkster-3d",
-    "dinkster-3d-models",
-    "dinkster-audio",
-    "dinkster-audio-models",
-    "dinkster-conditioning",
-    "dinkster-cosmos",
-    "dinkster-flux",
-    "dinkster-hidream",
-    "dinkster-hunyuan",
-    "dinkster-image",
-    "dinkster-latent",
-    "dinkster-llm",
-    "dinkster-ltx",
-    "dinkster-minimax",
-    "dinkster-misc-models",
-    "dinkster-models",
+    "dinkster-core",
+    "dinkster-media",
+    "dinkster-model-families",
     "dinkster-nodes-remote",
     "dinkster-nodes-workspace",
     "dinkster-nvidia-rtx",
     "dinkster-pack-helpers",
-    "dinkster-qwen",
-    "dinkster-sampling",
-    "dinkster-sd",
-    "dinkster-seedvr",
-    "dinkster-text",
-    "dinkster-upscale",
     "dinkster-utilities",
-    "dinkster-video",
-    "dinkster-vision-background-removal",
-    "dinkster-vision-depth-anything-3",
-    "dinkster-vision-marigold",
-    "dinkster-vision-mediapipe",
-    "dinkster-vision-moge",
-    "dinkster-vision-rtdetr",
-    "dinkster-vision-sam3",
-    "dinkster-vision-sam3d-body",
-    "dinkster-vision-sdpose",
-    "dinkster-void",
-    "dinkster-wan",
+    "dinkster-vision",
 ]
 
 [[package]]
@@ -943,29 +914,6 @@ requires-dist = [
 provides-extras = ["numba"]
 
 [[package]]
-name = "dinkster-3d-models"
-version = "0.0.11"
-source = { editable = "packages/dinkster-nodes-3d-models" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "pillow" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "pillow", specifier = ">=10" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
 name = "dinkster-api"
 version = "0.0.26"
 source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" }
@@ -1008,93 +956,32 @@ requires-dist = [
 ]
 
 [[package]]
-name = "dinkster-audio"
-version = "0.0.13"
-source = { editable = "packages/dinkster-nodes-audio" }
+name = "dinkster-core"
+version = "0.0.1"
+source = { editable = "packages/dinkster-nodes-core" }
 dependencies = [
-    { name = "av" },
+    { name = "comfy-kitchen" },
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers" },
     { name = "numpy" },
+    { name = "safetensors" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+    { name = "tqdm" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "av", specifier = ">=14" },
+    { name = "comfy-kitchen" },
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-audio-models"
-version = "0.0.15"
-source = { editable = "packages/dinkster-nodes-audio-models" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-conditioning"
-version = "0.0.22"
-source = { editable = "packages/dinkster-nodes-conditioning" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "safetensors" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "safetensors" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-cosmos"
-version = "0.0.15"
-source = { editable = "packages/dinkster-nodes-cosmos" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
+    { name = "tqdm" },
 ]
 
 [[package]]
@@ -1110,110 +997,6 @@ wheels = [
 
 [package.metadata]
 requires-dist = [{ name = "dinkster-api", specifier = "==0.0.26" }]
-
-[[package]]
-name = "dinkster-flux"
-version = "0.0.16"
-source = { editable = "packages/dinkster-nodes-flux" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-hidream"
-version = "0.0.16"
-source = { editable = "packages/dinkster-nodes-hidream" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-hunyuan"
-version = "0.0.18"
-source = { editable = "packages/dinkster-nodes-hunyuan" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-image"
-version = "0.0.47"
-source = { editable = "packages/dinkster-nodes-image" }
-dependencies = [
-    { name = "av" },
-    { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'" },
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "kornia" },
-    { name = "numpy" },
-    { name = "opencv-contrib-python-headless" },
-    { name = "pillow" },
-    { name = "pyopengl" },
-    { name = "scipy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "av", specifier = ">=18.1,<18.2" },
-    { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "kornia" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-contrib-python-headless", specifier = ">=5.0,<5.1" },
-    { name = "pillow", specifier = ">=11.3" },
-    { name = "pyopengl", specifier = ">=3.1.8,<4" },
-    { name = "scipy" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "sys_platform == 'darwin'" },
-]
 
 [[package]]
 name = "dinkster-inference"
@@ -1248,58 +1031,61 @@ wheels = [
 ]
 
 [[package]]
-name = "dinkster-latent"
-version = "0.0.34"
-source = { editable = "packages/dinkster-nodes-latent" }
+name = "dinkster-media"
+version = "0.0.1"
+source = { editable = "packages/dinkster-nodes-media" }
 dependencies = [
+    { name = "av" },
+    { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'" },
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers" },
+    { name = "kornia" },
     { name = "numpy" },
-    { name = "safetensors" },
+    { name = "opencv-contrib-python-headless" },
+    { name = "pillow" },
+    { name = "pyopengl" },
+    { name = "scipy" },
+    { name = "spandrel" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
+    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "av", specifier = ">=18.1,<18.2" },
+    { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
+    { name = "kornia" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "safetensors" },
+    { name = "opencv-contrib-python-headless", specifier = ">=5.0,<5.1" },
+    { name = "pillow", specifier = ">=11.3" },
+    { name = "pyopengl", specifier = ">=3.1.8,<4" },
+    { name = "scipy" },
+    { name = "spandrel" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
+    { name = "torchvision", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "sys_platform == 'darwin'" },
 ]
 
 [[package]]
-name = "dinkster-llm"
-version = "0.0.17"
-source = { editable = "packages/dinkster-nodes-llm" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-ltx"
-version = "0.0.24"
-source = { editable = "packages/dinkster-nodes-ltx" }
+name = "dinkster-model-families"
+version = "0.0.1"
+source = { editable = "packages/dinkster-nodes-model-families" }
 dependencies = [
     { name = "av" },
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers" },
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "scipy" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
 ]
@@ -1310,82 +1096,17 @@ requires-dist = [
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-minimax"
-version = "0.0.42"
-source = { editable = "packages/dinkster-nodes-minimax" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
+    { name = "einops" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=11.3" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-misc-models"
-version = "0.0.18"
-source = { editable = "packages/dinkster-nodes-misc-models" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-models"
-version = "0.0.44"
-source = { editable = "packages/dinkster-nodes-models" }
-dependencies = [
-    { name = "comfy-kitchen" },
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "comfy-kitchen" },
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
+    { name = "scipy" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
 ]
 
 [[package]]
 name = "dinkster-nodes-remote"
-version = "0.0.25"
+version = "0.0.26"
 source = { editable = "packages/dinkster-nodes-remote" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1520,96 +1241,6 @@ requires-dist = [
 ]
 
 [[package]]
-name = "dinkster-qwen"
-version = "0.0.15"
-source = { editable = "packages/dinkster-nodes-qwen" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-sampling"
-version = "0.0.34"
-source = { editable = "packages/dinkster-nodes-sampling" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "tqdm" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-    { name = "tqdm" },
-]
-
-[[package]]
-name = "dinkster-sd"
-version = "0.0.23"
-source = { editable = "packages/dinkster-nodes-sd" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-seedvr"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-seedvr" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
 name = "dinkster-supervisor"
 version = "0.0.20"
 source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_supervisor-0.0.20-py3-none-any.whl" }
@@ -1654,17 +1285,6 @@ requires-dist = [
 ]
 
 [[package]]
-name = "dinkster-text"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-text" }
-dependencies = [
-    { name = "dinkster-api" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" }]
-
-[[package]]
 name = "dinkster-token-verifier"
 version = "0.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1680,31 +1300,8 @@ wheels = [
 ]
 
 [[package]]
-name = "dinkster-upscale"
-version = "0.0.11"
-source = { editable = "packages/dinkster-nodes-upscale" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "spandrel" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "spandrel" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
 name = "dinkster-utilities"
-version = "0.0.28"
+version = "0.0.29"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1720,190 +1317,11 @@ requires-dist = [
 ]
 
 [[package]]
-name = "dinkster-video"
-version = "0.0.31"
-source = { editable = "packages/dinkster-nodes-video" }
+name = "dinkster-vision"
+version = "0.0.1"
+source = { editable = "packages/dinkster-nodes-vision" }
 dependencies = [
     { name = "av" },
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-background-removal"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-vision-background-removal" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-depth-anything-3"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-vision-depth-anything-3" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-marigold"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-vision-marigold" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-mediapipe"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-vision-mediapipe" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "pillow", specifier = ">=10" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-moge"
-version = "0.0.10"
-source = { editable = "packages/dinkster-nodes-vision-moge" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-rtdetr"
-version = "0.0.12"
-source = { editable = "packages/dinkster-nodes-vision-rtdetr" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "pillow" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "pillow", specifier = ">=10" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-    { name = "torchvision", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-sam3"
-version = "0.0.11"
-source = { editable = "packages/dinkster-nodes-vision-sam3" }
-dependencies = [
-    { name = "av" },
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-sam3d-body"
-version = "0.0.15"
-source = { editable = "packages/dinkster-nodes-vision-sam3d-body" }
-dependencies = [
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers" },
@@ -1912,10 +1330,13 @@ dependencies = [
     { name = "scipy" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
+    { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "av", specifier = ">=14" },
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
@@ -1924,81 +1345,8 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.11" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-vision-sdpose"
-version = "0.0.14"
-source = { editable = "packages/dinkster-nodes-vision-sdpose" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "numpy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-void"
-version = "0.0.17"
-source = { editable = "packages/dinkster-nodes-void" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "dinkster-video" },
-    { name = "numpy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "dinkster-video", editable = "packages/dinkster-nodes-video" },
-    { name = "numpy" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
-
-[[package]]
-name = "dinkster-wan"
-version = "0.0.31"
-source = { editable = "packages/dinkster-nodes-wan" }
-dependencies = [
-    { name = "dinkster-api" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers" },
-    { name = "einops" },
-    { name = "numpy" },
-    { name = "scipy" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.26/dinkster_api-0.0.26-py3-none-any.whl" },
-    { name = "dinkster-inference" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-    { name = "einops" },
-    { name = "numpy" },
-    { name = "scipy" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
+    { name = "torchvision", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "sys_platform == 'darwin'" },
 ]
 
 [[package]]

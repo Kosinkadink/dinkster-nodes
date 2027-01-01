@@ -1,0 +1,58 @@
+[pack]
+name = "dinkster-media"
+version = "0.0.1"
+engine = ">=0.0.26,<0.1"
+publisher = "dinkster"
+namespaces = [
+    "dinkster.image",
+    "dinkster.pose",
+    "dinkster.video",
+    "dinkster.audio",
+    "dinkster.upscale",
+]
+requires = [
+    "PyOpenGL>=3.1.8,<4",
+    "av>=18.1,<18.2",
+    "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
+    "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.49,<1",
+    "kornia",
+    "numpy>=1.26",
+    "opencv-contrib-python-headless>=5.0,<5.1",
+    "pillow>=11.3",
+    "scipy",
+    "spandrel",
+    "torch",
+    "torchvision",
+]
+type-namespaces = [
+    "INTERP_MODEL",
+    "UPSCALE_MODEL",
+]
+
+[pack.sandbox]
+writable-mounts = true
+gpu = true
+
+[pack.contracts]
+host = "dinkster-pack-host/1"
+api = "dinkster-api/v1"
+
+[pack.entry]
+nodes = "dinkster_media:NODES"
+types = "dinkster_media:register_types"
+
+[[pack.templates]]
+id = "compare-samplers"
+name = "Compare sampler results"
+description = "Compare Euler and Heun with the same seed. Inspect the decoded wipe, largest latent error and tolerance check. Set both samplers to Euler to check for an exact match."
+family = "sd15"
+tags = [
+    "compare",
+    "sampling",
+    "latent",
+]
+models = [
+    "v1-5-pruned-emaonly-fp16.safetensors",
+]
+file = "templates/compare-samplers.json"

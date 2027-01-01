@@ -1,0 +1,44 @@
+[pack]
+name = "dinkster-vision"
+version = "0.0.1"
+engine = ">=0.0.26,<0.1"
+publisher = "dinkster"
+namespaces = [
+    "dinkster.vision.background.removal",
+    "dinkster.vision.depth.anything.3",
+    "dinkster.vision.marigold",
+    "dinkster.vision.mediapipe",
+    "dinkster.vision.moge",
+    "dinkster.vision.rtdetr",
+    "dinkster.vision.sam3",
+    "dinkster.vision.sam3d.body",
+    "dinkster.vision.sdpose",
+]
+requires = [
+    "av>=14",
+    "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.49,<1",
+    "numpy>=1.26",
+    "pillow>=10",
+    "scipy>=1.11",
+    "torch",
+    "torchvision",
+]
+type-namespaces = [
+    "DA3_MODEL",
+    "FACE_DETECTION_MODEL",
+    "SAM3_TRACK_DATA",
+    "SAM3D_BODY_MODEL",
+    "MHR_POSE_DATA",
+]
+
+[pack.sandbox]
+gpu = true
+
+[pack.contracts]
+host = "dinkster-pack-host/1"
+api = "dinkster-api/v1"
+
+[pack.entry]
+nodes = "dinkster_vision:NODES"
+types = "dinkster_vision:register_types"

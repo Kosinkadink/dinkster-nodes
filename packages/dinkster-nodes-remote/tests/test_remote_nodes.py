@@ -1862,7 +1862,7 @@ def test_default_doctor_uses_configured_remote_catalog(
     spec = compose.PackSpec(
         Path(__file__).parents[1] / "dinkster-pack.toml",
         trust_reserved=True,
-        packs={"dinkster-nodes-remote": PackInfo("Remote Nodes")},
+        packs={"dinkster-nodes-remote": PackInfo("Partner Nodes")},
     )
     # Doctor scans sibling packs; keep that scan inside this test's tree.
     pack = tmp_path / "packs" / "remote"

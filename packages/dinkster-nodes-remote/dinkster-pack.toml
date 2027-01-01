@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-nodes-remote"
-version = "0.0.25"
+version = "0.0.26"
 engine = ">=0.0.26,<0.1"
 publisher = "dinkster"
 node-source = "remote-gateway-catalog"
@@ -18,8 +18,8 @@ host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
 
 [pack.presentation]
-display_name = "Remote Nodes"
-abbr = "Remote"
+display_name = "Partner Nodes"
+abbr = "Partner"
 mark = "API"
 color = "#6366f1"
 

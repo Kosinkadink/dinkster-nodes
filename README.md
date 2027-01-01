@@ -9,11 +9,11 @@ You do not need this checkout. Code on `main` can be ahead of published packs.
 ## Find and update packs
 
 In the environment where you installed the Dinkster CLI, search the official
-registry by pack name or node type. For example, the [Image](packages/dinkster-nodes-image/)
-directory is named `dinkster-nodes-image`, but its registry name is `dinkster-image`:
+registry by pack name or node type. For example, the [Media](packages/dinkster-nodes-media/)
+directory is named `dinkster-nodes-media`, but its registry name is `dinkster-media`:
 
 ```sh
-dinkster pack --registry https://registry.dinkster.org search dinkster-image
+dinkster pack --registry https://registry.dinkster.org search dinkster-media
 ```
 
 For an active managed installation, replace `ROOT` with the environment root
@@ -22,8 +22,8 @@ replacement, or `update` for an installed registry pack. Review the proposed
 snapshot before confirming. These operations keep the engine and base fixed.
 
 ```sh
-dinkster pack --root ROOT --registry https://registry.dinkster.org install dinkster-image@VERSION
-dinkster pack --root ROOT update dinkster-image
+dinkster pack --root ROOT --registry https://registry.dinkster.org install dinkster-media@VERSION
+dinkster pack --root ROOT update dinkster-media
 ```
 
 For a channel update, review `dinkster update --plan` before `dinkster update`.
@@ -95,7 +95,7 @@ uv run --script scripts/build_native_worker.py /tmp/native-packs
 UV_PROJECT_ENVIRONMENT=.venv-native uv sync --locked --only-group native-worker --python 3.12
 uv pip install --python .venv-native/bin/python "$RUNTIME_WHEEL" /tmp/native-packs/*.whl
 uv pip check --python .venv-native/bin/python
-.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer; import dinkster_minimax, dinkster_runtime, tokenizers'
+.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer; import dinkster_model_families.minimax, dinkster_runtime, tokenizers'
 ```
 
 Keep the engine and API at the locked revision. Two development builds report

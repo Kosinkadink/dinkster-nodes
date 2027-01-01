@@ -47,12 +47,14 @@ from .primitive import (
 from .switch import (
     Switch,
 )
+from .text import NODES as TEXT_NODES
 from .utilities import (
     ComfyNumberConvert,
     SeedNode,
 )
 
 NODES = (
+    *TEXT_NODES,
     ColorToRGBInt,
     ResolutionSelector,
     CurveEditor,

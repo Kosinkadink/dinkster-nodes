@@ -1,0 +1,40 @@
+[project]
+name = "dinkster-media"
+version = "0.0.1"
+description = "Dinkster media nodes"
+requires-python = ">=3.12"
+dependencies = [
+    "dinkster-api>=0.0.26,<0.1",
+    "PyOpenGL>=3.1.8,<4",
+    "av>=18.1,<18.2",
+    "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
+    "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.49,<1",
+    "kornia",
+    "numpy>=1.26",
+    "opencv-contrib-python-headless>=5.0,<5.1",
+    "pillow>=11.3",
+    "scipy",
+    "spandrel",
+    "torch",
+    "torchvision",
+]
+
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/dinkster_media",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"dinkster-pack.toml" = "dinkster_media/dinkster-pack.toml"
+locales = "dinkster_media/locales"
+templates = "dinkster_media/templates"
+
+[tool.uv.sources.dinkster-pack-helpers]
+workspace = true
