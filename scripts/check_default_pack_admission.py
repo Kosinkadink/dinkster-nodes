@@ -55,7 +55,7 @@ from scripts.select_official_packs import validation_selection
 
 
 def admission_groups(names: list[str]) -> list[list[str]]:
-    heavy = ("dinkster-3d", "dinkster-image", "dinkster-video", "dinkster-audio")
+    heavy = ("dinkster-3d", "dinkster-media")
     groups = [[name] for name in heavy if name in names]
     remaining = [name for name in names if name not in heavy]
     groups.extend(remaining[index::3] for index in range(3) if remaining[index::3])

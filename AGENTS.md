@@ -1,6 +1,6 @@
 # dinkster-nodes guidance
 
-Setup, check commands, and publication rules are in [README.md](README.md).
+See the [maintainer guide](docs/maintaining.md) for contributor setup, check commands and publication rules.
 
 ## Where things go
 
