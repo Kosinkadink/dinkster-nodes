@@ -18,7 +18,6 @@ from dinkster_api.v1 import (
     Output,
     OutputRepresents,
     Record,
-    Section,
     TypeExpr,
     Use,
     coerce_video,
@@ -35,8 +34,8 @@ from dinkster_media.image.crop import (
 
 from .video_edits import TRIM_FIELDS, trim_controls, trim_video
 from .video_frames import (
-    FRAME_FIELDS,
     FRAME_PARAMS,
+    SELECTION_FIELDS,
     frame_estimates,
     frame_outputs,
     window_rows,
@@ -50,14 +49,14 @@ class LoadVideoPreview(Node):
         outputs = frame_outputs(edited=True)
         pins = tuple(Use(row.id) for row in outputs if isinstance(row, Output))
         cut_frames = Formula(
-            "frames(file) if not known(trim) or trim != 'on' else "
-            "min(max(1, frames(file) - trim.unit.start_frame), "
-            "trim.unit.frame_count if trim.unit.frame_count > 0 else frames(file)) "
-            "if trim.unit == 'frames' else "
+            "min(max(1, frames(file) - unit.start_frame), "
+            "unit.frame_count if unit.frame_count > 0 else frames(file)) "
+            "if unit == 'frames' else "
+            "frames(file) if unit.start_time == 0 and unit.duration == 0 else "
             "ceil(fps(file) * min(duration(file), "
-            "-trim.unit.start_time if trim.unit.start_time < 0 else "
-            "max(0, duration(file) - trim.unit.start_time), "
-            "trim.unit.duration if trim.unit.duration > 0 else duration(file)))"
+            "-unit.start_time if unit.start_time < 0 else "
+            "max(0, duration(file) - unit.start_time), "
+            "unit.duration if unit.duration > 0 else duration(file)))"
         )
         schema = NodeSchema(
             node_type="dinkster.video.load_video_preview",
@@ -75,15 +74,16 @@ class LoadVideoPreview(Node):
                             "unfolded": True,
                             "fromInputs": True,
                             "videoEdits": True,
-                            "editSwitches": ["trim", "crop", "frames"],
+                            "singleRange": True,
+                            "editSwitches": ["crop", "frames"],
                             **FRAME_PARAMS,
                         },
                         reads={
                             "video": "file",
-                            **{f"frames.{name}": f"frames.{name}" for name in FRAME_FIELDS},
+                            **{f"frames.{name}": f"frames.{name}" for name in SELECTION_FIELDS},
                         },
                         writes={
-                            **{part: f"trim.{field}" for part, field in TRIM_FIELDS.items()},
+                            **TRIM_FIELDS,
                             **{part: f"crop.{field}" for part, field in CROP_FIELDS.items()},
                         },
                     ),
@@ -97,27 +97,19 @@ class LoadVideoPreview(Node):
                     unknown="Kept frames and rate available after running",
                     visible=Formula("frames == 'on'"),
                 ),
-                Choice(
-                    "trim",
-                    required=False,
-                    label="Trim",
-                    options=(
-                        Option("off"),
-                        Option("on", rows=(Section("range", trim_controls(), label="Trim"),)),
-                    ),
-                ),
+                *trim_controls(label="Trim"),
                 Choice(
                     "crop",
                     required=False,
                     label="Crop",
                     options=(
                         Option("off"),
-                        Option("on", rows=(Section("bounds", crop_controls(), label="Crop"),)),
+                        Option("on", rows=crop_controls()),
                     ),
                 ),
                 Choice(
                     "frames",
-                    label="Sampling",
+                    label="Frame Selection",
                     default="off",
                     shared=outputs,
                     options=(
@@ -126,7 +118,7 @@ class LoadVideoPreview(Node):
                         Option(
                             "on",
                             rows=(
-                                *window_rows("file", cut_frames=cut_frames),
+                                *window_rows("file", edited=True),
                                 Use("load_as"),
                                 *pins,
                             ),
@@ -149,12 +141,21 @@ class LoadVideoPreview(Node):
         *,
         file: object,
         frames: Record | None = None,
-        trim: Record | None = None,
+        unit: Record | None = None,
+        strict_duration: bool = False,
         crop: Record | None = None,
     ) -> Mapping[str, object]:
         value = load_source(file)
-        if trim is not None and trim.key == "on":
-            value = trim_video(value, cast(Record, trim["unit"]), bool(trim.get("strict_duration")))
+        if unit is not None:
+            by_frame = unit.key == "frames"
+            start = unit.get("start_frame" if by_frame else "start_time", 0)
+            length = unit.get("frame_count" if by_frame else "duration", 0)
+            facts = effective_video_facts(value)
+            extent = facts["frame_count" if by_frame else "duration"]
+            if by_frame and facts["frame_count_kind"] == "estimated":
+                extent = None
+            if start or (length and (extent is None or length != float(cast(float, extent)))):
+                value = trim_video(value, unit, strict_duration)
         if crop is not None and crop.key == "on":
             facts = effective_video_facts(value)
             width, height = cast(int, facts["width"]), cast(int, facts["height"])
@@ -163,5 +164,5 @@ class LoadVideoPreview(Node):
             )
             value = coerce_video(crop_video(value, [even_video_box(box, width, height)]))
         return cls.outputs(
-            **load_frames(value, frames if frames is not None else Record("off", {}))
+            **load_frames(value, frames if frames is not None else Record("off", {}), edited=True)
         )

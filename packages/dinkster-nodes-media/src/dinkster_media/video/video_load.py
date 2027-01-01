@@ -352,14 +352,14 @@ class LoadVideo(Node):
         return cls.outputs(**load_frames(value, frames))
 
 
-def load_frames(value: object, frames: Record) -> dict[str, object]:
+def load_frames(value: object, frames: Record, *, edited: bool = False) -> dict[str, object]:
     load_as = cast(Record | None, frames.get("load_as"))
     if frames.key == "off":
         frames = Record("off", {})
     outputs = window_outputs(
         value,
-        start_frame=cast(int, frames.get("start_frame", 0)),
-        frame_count=cast(int, frames.get("frame_count", 0)),
+        start_frame=0 if edited else cast(int, frames.get("start_frame", 0)),
+        frame_count=0 if edited else cast(int, frames.get("frame_count", 0)),
         pick=cast(Record | None, frames.get("pick")),
         fps=cast(float, frames.get("fps", 0.0)),
         width=cast(int, frames.get("width", 0)),
