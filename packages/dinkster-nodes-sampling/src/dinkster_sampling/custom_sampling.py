@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import adds_noise, record_noise_seed
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -68,10 +69,21 @@ def _outputs(
     public_samples: object,
     samples: object,
     x0_output: Mapping[str, object] | None,
+    seed: object,
+    sigmas: Any,
+    noised: bool,
 ) -> Mapping[str, object]:
     output = dict(latent)
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
+    # Steps run from the second sigma on. One sigma alone runs none, but the sampler still
+    # hands the initial noise to the model's noise scaling with that sigma, so the sampling
+    # counts as run with its seed unless the noise is disabled or that sigma is 0. The
+    # sampler returns the latent alone and calls back only for steps, so a scaling that
+    # ignores the noise it is handed cannot be told apart here and is marked as well.
+    count = sigmas.shape[-1]
+    applied = count > 1 or (count == 1 and noised and float(sigmas[0]) != 0.0)
+    record_noise_seed(output, seed, applied=applied)
     if x0_output is None:
         return {"output": output}
     if "x0" not in x0_output:
@@ -168,6 +180,7 @@ class SamplerCustom(Node):
             if add_noise
             else sample.prepare_empty_noise(samples)
         )
+        schedule: Any = materialize_latent(sigmas)
         x0_output: dict[str, object] = {}
         with sampling_callback(x0_output) as callback:
             sampled = sample.sample_custom(
@@ -175,7 +188,7 @@ class SamplerCustom(Node):
                 noise,
                 cfg,
                 sampler,
-                materialize_latent(sigmas),
+                schedule,
                 positive,
                 negative,
                 samples,
@@ -184,7 +197,11 @@ class SamplerCustom(Node):
                 disable_pbar=True,
                 seed=noise_seed,
             )
-        return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
+        return cls.outputs(
+            **_outputs(
+                model, latent, public_samples, sampled, x0_output, noise_seed, schedule, add_noise
+            )
+        )
 
 
 class SamplerCustomAdvanced(Node):
@@ -213,6 +230,7 @@ class SamplerCustomAdvanced(Node):
         latent, public_samples, samples, noise_mask = _prepare_latent(
             guider.model_patcher, latent_image
         )
+        schedule: Any = materialize_latent(sigmas)
         needed = needed_outputs()
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
@@ -222,7 +240,7 @@ class SamplerCustomAdvanced(Node):
                 to_runtime(noise.generate_noise(latent)),
                 samples,
                 sampler,
-                materialize_latent(sigmas),
+                schedule,
                 denoise_mask=noise_mask,
                 callback=callback,
                 disable_pbar=True,
@@ -231,5 +249,14 @@ class SamplerCustomAdvanced(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(
-            **_outputs(guider.model_patcher, latent, public_samples, sampled, x0_output)
+            **_outputs(
+                guider.model_patcher,
+                latent,
+                public_samples,
+                sampled,
+                x0_output,
+                noise.seed,
+                schedule,
+                adds_noise(noise),
+            )
         )

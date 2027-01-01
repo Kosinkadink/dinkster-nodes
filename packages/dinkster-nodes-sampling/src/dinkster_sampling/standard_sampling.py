@@ -44,7 +44,7 @@ from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-from .noise import seeded_noise
+from .noise import record_noise_seed, seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES, samplers_for
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -217,16 +217,20 @@ def _sample(
             def progress(step: int, total: int) -> None:
                 callback(step, None, None, total)
 
-            return native(
-                latent=latent_image,
-                positive=positive,
-                negative=negative,
-                seed=seed,
-                steps=steps,
-                cfg=cfg,
-                sampler=sampler_name,
-                progress=progress,
+            output = dict(
+                native(
+                    latent=latent_image,
+                    positive=positive,
+                    negative=negative,
+                    seed=seed,
+                    steps=steps,
+                    cfg=cfg,
+                    sampler=sampler_name,
+                    progress=progress,
+                )
             )
+        record_noise_seed(output, seed, applied=True)
+        return output
     samplers_for(sampler_name)
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
@@ -247,7 +251,9 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    with sampling_callback() as callback:
+    # The callback stores the prediction of every step, so it stays empty when no step ran.
+    predictions: dict[str, object] = {}
+    with sampling_callback(predictions) as callback:
         result = sampling.sample(
             model,
             noise,
@@ -271,6 +277,7 @@ def _sample(
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
+    record_noise_seed(output, seed, applied=bool(predictions))
     return output
 
 
