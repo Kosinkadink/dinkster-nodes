@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import secrets
 from collections.abc import Mapping
 from typing import Any
 
@@ -93,7 +94,13 @@ class SVD_img2vid_Conditioning(Node):
         ).movedim(1, -1)
         encode_pixels = pixels[:, :, :, :3]
         if augmentation_level > 0:
-            encode_pixels += torch.randn_like(pixels) * augmentation_level
+            # The node has no seed: each run draws from a generator of its own with fresh
+            # entropy, not from the stream the whole process shares.
+            generator = torch.Generator(device=pixels.device).manual_seed(secrets.randbits(64))
+            noise = torch.randn(
+                pixels.shape, dtype=pixels.dtype, device=pixels.device, generator=generator
+            )
+            encode_pixels += noise * augmentation_level
         encoded = vae.encode(encode_pixels)
         metadata = {
             "motion_bucket_id": motion_bucket_id,
