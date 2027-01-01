@@ -1871,9 +1871,11 @@ def test_default_doctor_uses_configured_remote_catalog(
 
     monkeypatch.setattr(compose, "default_pack_specs", lambda: (spec,))
     monkeypatch.setattr(serve, "_prepare_default_pack", prepared)
+    monkeypatch.setenv("DINKSTER_SERVICES", "qa")
 
     async def scenario() -> None:
         async with FakeGateway() as gateway:
+            gateway.environment = "qa"
             monkeypatch.setenv(
                 "DINKSTER_REMOTE_CATALOG_BASE", "" if explicit_url else gateway.base_url
             )
