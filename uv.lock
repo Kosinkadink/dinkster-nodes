@@ -825,7 +825,7 @@ inference = [
 
 [[package]]
 name = "dinkster-3d"
-version = "0.0.19"
+version = "0.0.20"
 source = { editable = "packages/dinkster-nodes-3d" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1100,7 +1100,7 @@ native-worker = [{ name = "dinkster", git = "https://github.com/Kosinkadink/Dink
 
 [[package]]
 name = "dinkster-nvidia-rtx"
-version = "0.0.2"
+version = "0.0.3"
 source = { editable = "packages/dinkster-nodes-nvidia-rtx" }
 dependencies = [
     { name = "dinkster-api" },

@@ -8,6 +8,11 @@ You do not need this checkout. Code on `main` can be ahead of published packs.
 
 ## Find and update packs
 
+The seven defaults are Core, Media (including Upscale), Utilities, Model Families,
+Vision, 3D and Partner Nodes (`dinkster-nodes-remote`). NVIDIA RTX is optional.
+Each pack updates as a unit. Node IDs keep their original namespaces: for
+example, `dinkster.sampling.k_sampler` belongs to Core.
+
 In the environment where you installed the Dinkster CLI, search the official
 registry by pack name or node type. For example, the [Media](packages/dinkster-nodes-media/)
 directory is named `dinkster-nodes-media`, but its registry name is `dinkster-media`:
@@ -43,7 +48,7 @@ type registration, GPU scheduling and version requirements.
 ## Development
 
 Use Python 3.12+ and [uv](https://docs.astral.sh/uv/). The development
-lock installs matching engine, API and supervisor release wheels. The engine's
+lock selects the same source revision for the engine, API and supervisor. The engine's
 `dinkster[inference]` extra selects the inference version for CI. When updating
 the development URLs, run `uv lock` and commit the result. Package-only test
 wheels do not select a managed release. Set `tool.dinkster.published.engine-release`
@@ -104,7 +109,7 @@ resolution accepts both. The import check rejects the incompatible build
 before worker startup. Verify the hook in the first eligible release before
 using a published version in place of the lock.
 
-Prepare the four installed pack catalogs and serve them in one isolated
+Prepare the Core and Model Families catalogs and serve them in one isolated
 worker group with `require_catalog=True`. This keeps model and encoder handles
 in one process and lets the next job replace a crashed worker. Use the simple
 schedule and full denoise. This setup does not change the server's default pack list.
