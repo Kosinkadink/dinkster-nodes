@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 from io import BytesIO
+from pathlib import Path
 
 import av
 import numpy as np
@@ -22,9 +23,32 @@ from dinkster_api.v1 import (
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.formula import FormulaScope, FormulaValues, parse_formula
 from dinkster_schema.reporting import use_reporter
+from dinkster_video.video_components import CreateVideo
 from dinkster_video.video_frames import GetVideoFrames, fit_rows
 from dinkster_video.video_load import LoadVideo
 from PIL import Image
+
+
+def test_image_only_load_skips_inline_soundtrack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(vault))
+    video = CreateVideo.execute(
+        images=np.zeros((3, 16, 16, 3), dtype=np.float32),
+        fps=10,
+        codec="h264",
+        audio={"waveform": np.zeros((1, 1, 14400), dtype=np.float32), "sample_rate": 48000},
+    )["video"]
+    with use_needed_outputs(("video", "frames.images")):
+        parts = LoadVideo.execute(file=video, frames=Record("on", {}))["frames"]
+    assert set(parts) == {"images"}
+    assert np.asarray(image_input(parts["images"])).shape == (3, 16, 16, 3)
+    assert not any(path.is_file() for path in vault.rglob("*"))
+    with use_needed_outputs(("video", "frames.audio")):
+        parts = LoadVideo.execute(file=video, frames=Record("on", {}))["frames"]
+    assert set(parts) == {"audio"}
+    assert parts["audio"]["sample_rate"] == 48000
 
 
 def test_custom_fit_starts_from_the_last_named_rule() -> None:
