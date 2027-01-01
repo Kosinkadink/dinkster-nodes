@@ -82,3 +82,15 @@ def test_load_video_samples_the_cut_and_preserves_the_source_size(
     np.testing.assert_array_equal(
         image_input(disassemble_video(result["video"])["images"]), image_input(expected["images"])
     )
+
+
+def test_output_limit_survives_stride_changes_without_shortening_trim() -> None:
+    source = assemble_video(np.zeros((960, 8, 8, 3), dtype=np.uint8), fps=30)
+    unit = Record("frames", {"start_frame": 300, "frame_count": 600})
+    for nth, limit, expected in ((3, 0, 200), (3, 100, 100), (2, 100, 100), (2, 0, 300)):
+        frames = Record(
+            "on", {"pick": Record("every-nth", {"nth": nth}), "max_output_frames": limit}
+        )
+        with use_needed_outputs(("frames.frame_count",)):
+            result = LoadVideoPreview.execute(file=source, unit=unit, frames=frames)
+        assert result["frames"]["frame_count"] == expected

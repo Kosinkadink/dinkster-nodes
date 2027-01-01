@@ -71,6 +71,7 @@ class LoadVideoPreview(Node):
                         },
                         reads={
                             "video": "file",
+                            "frames.max_output_frames": "frames.max_output_frames",
                             **{f"frames.{name}": f"frames.{name}" for name in SELECTION_FIELDS},
                         },
                         writes=TRIM_FIELDS,

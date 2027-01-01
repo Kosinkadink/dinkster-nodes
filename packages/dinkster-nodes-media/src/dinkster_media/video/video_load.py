@@ -356,11 +356,17 @@ def load_frames(value: object, frames: Record, *, edited: bool = False) -> dict[
     load_as = cast(Record | None, frames.get("load_as"))
     if frames.key == "off":
         frames = Record("off", {})
+    pick = cast(Record | None, frames.get("pick"))
+    limit = cast(int, frames.get("max_output_frames" if edited else "frame_count", 0))
+    if edited and limit and pick is not None and pick.key in ("evenly-spaced", "random"):
+        # Sample across the full cut, not just its first `limit` source frames.
+        pick = Record(pick.key, {**pick, "count": min(limit, cast(int, pick["count"]))})
+        limit = 0
     outputs = window_outputs(
         value,
         start_frame=0 if edited else cast(int, frames.get("start_frame", 0)),
-        frame_count=0 if edited else cast(int, frames.get("frame_count", 0)),
-        pick=cast(Record | None, frames.get("pick")),
+        frame_count=limit,
+        pick=pick,
         fps=cast(float, frames.get("fps", 0.0)),
         width=cast(int, frames.get("width", 0)),
         height=cast(int, frames.get("height", 0)),

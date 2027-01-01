@@ -231,6 +231,20 @@ def window_rows(
                 ),
             ),
         ),
+        *(
+            (
+                Input(
+                    "max_output_frames",
+                    _INT,
+                    label="Max output frames",
+                    default=0,
+                    required=False,
+                    widget=NumberWidget(min=0, step=1, special={0: "unlimited"}),
+                ),
+            )
+            if edited
+            else ()
+        ),
         Input(
             "fps",
             _FLOAT,
@@ -330,10 +344,12 @@ def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> d
     if edited:
         window = "available_frames"
         remaining = f"ceil({count} * {rate} / fps({source}))"
+        limit = f"{prefix}max_output_frames"
         selected = (
+            f"min({limit} if {limit} > 0 else available_frames, "
             f"available_frames if {prefix}pick == 'every-frame' else "
             f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
-            f"min(available_frames, {prefix}pick.count)"
+            f"min(available_frames, {prefix}pick.count))"
         )
     step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
     for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
