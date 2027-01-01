@@ -62,6 +62,9 @@ def sample_lcm_upscale(
 
         original_shape = x.size()
         s_in = x.new_ones([x.shape[0]])
+        # Noise added between steps comes from the stream of this sampling call.
+        k_sampling = importlib.import_module("dinkster_inference.k_diffusion.sampling")
+        step_noise = k_sampling.step_noise_sampler(model, extra_args.get("seed"))
         for index in trange(len(sigmas) - 1, disable=disable):
             denoised = model(x, sigmas[index] * s_in, **extra_args)
             if callback is not None:
@@ -84,7 +87,7 @@ def sample_lcm_upscale(
                     "disabled",
                 )
             if sigmas[index + 1] > 0:
-                x += sigmas[index + 1] * torch.randn_like(x)
+                x += sigmas[index + 1] * step_noise(x)
     return x
 
 

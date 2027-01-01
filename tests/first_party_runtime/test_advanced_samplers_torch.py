@@ -40,14 +40,17 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
     callback_records: list[dict[str, Any]] = []
     model_inputs: list[tuple[tuple[int, ...], torch.Tensor]] = []
 
-    def model(value: torch.Tensor, sigma: torch.Tensor, **extra_args: Any) -> torch.Tensor:
-        assert extra_args == {"marker": "preserved"}
-        model_inputs.append((tuple(value.shape), sigma.clone()))
-        return value * 0.5 + sigma.reshape((-1, 1, 1, 1))
+    class Model:
+        # A sampling call gives the sampler's model the stream its noise comes from.
+        noise_generator = torch.Generator().manual_seed(918)
 
-    torch.manual_seed(918)
+        def __call__(self, value: torch.Tensor, sigma: torch.Tensor, **extra: Any) -> torch.Tensor:
+            assert extra == {"marker": "preserved"}
+            model_inputs.append((tuple(value.shape), sigma.clone()))
+            return value * 0.5 + sigma.reshape((-1, 1, 1, 1))
+
     actual = sample_lcm_upscale(
-        model,
+        Model(),
         source,
         sigmas,
         extra_args={"marker": "preserved"},
@@ -57,7 +60,7 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
         upscale_steps=2,
     )
 
-    torch.manual_seed(918)
+    stream = torch.Generator().manual_seed(918)
     expected = source.clone()
     expected_shapes = ((1, 1, 2, 3), (1, 1, 3, 4), (1, 1, 4, 6))
     expected_sigmas = ((1.0,), (0.5,), (0.25,))
@@ -71,7 +74,7 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
         else:
             expected = denoised
         if sigmas[index + 1] > 0:
-            expected += sigmas[index + 1] * torch.randn_like(expected)
+            expected += sigmas[index + 1] * torch.randn(expected.shape, generator=stream)
 
     assert torch.equal(source, before)
     assert [shape for shape, _ in model_inputs] == list(expected_shapes)
@@ -280,7 +283,6 @@ class AdvancedSamplerConsumer(Node):
 
         upscale_records: list[tuple[int, torch.Tensor, torch.Tensor, int]] = []
         upscale_model = _RuntimeSamplingModel()
-        torch.manual_seed(918)
         upscale_result = _sample(
             upscale,
             upscale_model,
@@ -290,7 +292,8 @@ class AdvancedSamplerConsumer(Node):
             upscale_records,
             model_options={"marker": "upscale"},
         )
-        torch.manual_seed(918)
+        # No stream of initial noise is handed to this call: it draws from the seed's offset one.
+        upscale_noise = torch.Generator().manual_seed(741)
         upscale_expected = original_latent + original_noise
         for index, size in enumerate(((2, 4), (3, 4), None)):
             sigma = (1.0, 0.5, 0.25)[index]
@@ -301,7 +304,9 @@ class AdvancedSamplerConsumer(Node):
                 )
             next_sigma = (0.5, 0.25, 0.0)[index]
             if next_sigma:
-                upscale_expected += next_sigma * torch.randn_like(upscale_expected)
+                upscale_expected += next_sigma * torch.randn(
+                    upscale_expected.shape, generator=upscale_noise
+                )
         torch.testing.assert_close(upscale_result, upscale_expected)
         assert [record[0] for record in upscale_records] == [0, 1, 2]
         assert [record[3] for record in upscale_records] == [3, 3, 3]

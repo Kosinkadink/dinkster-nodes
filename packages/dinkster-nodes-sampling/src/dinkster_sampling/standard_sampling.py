@@ -44,7 +44,7 @@ from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-from .noise import seeded_noise
+from .noise import noise_and_generator, seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES, samplers_for
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -242,11 +242,11 @@ def _sample(
         source.get("downscale_ratio_spacial"),
         source.get("downscale_ratio_temporal"),
     )
-    noise = (
-        sampling.prepare_empty_noise(latent)
-        if disable_noise
-        else sampling.prepare_noise(latent, seed, source.get("batch_index"))
-    )
+    if disable_noise:
+        noise, stream = sampling.prepare_empty_noise(latent), {}
+    else:
+        noise, generator = noise_and_generator(latent, seed, source.get("batch_index"))
+        stream = {"noise_generator": generator}
     with sampling_callback() as callback:
         result = sampling.sample(
             model,
@@ -267,6 +267,7 @@ def _sample(
             callback=callback,
             disable_pbar=True,
             seed=seed,
+            **stream,
         )
     output = dict(source)
     sampled_scale(output, model)

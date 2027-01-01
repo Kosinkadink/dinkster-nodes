@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -31,6 +32,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import noise_and_generator
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -163,11 +165,11 @@ class SamplerCustom(Node):
     ) -> Mapping[str, object]:
         sample = _runtime()
         latent, public_samples, samples, noise_mask = _prepare_latent(model, latent_image)
-        noise = (
-            sample.prepare_noise(samples, noise_seed, latent.get("batch_index"))
-            if add_noise
-            else sample.prepare_empty_noise(samples)
-        )
+        if add_noise:
+            noise, generator = noise_and_generator(samples, noise_seed, latent.get("batch_index"))
+            stream = {"noise_generator": generator}
+        else:
+            noise, stream = sample.prepare_empty_noise(samples), {}
         x0_output: dict[str, object] = {}
         with sampling_callback(x0_output) as callback:
             sampled = sample.sample_custom(
@@ -183,6 +185,7 @@ class SamplerCustom(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise_seed,
+                **stream,
             )
         return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
 
@@ -217,9 +220,21 @@ class SamplerCustomAdvanced(Node):
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
         )
+        # A noise source that draws from a generator may offer it with the noise. Any other
+        # source gives noise alone, and noise drawn during the steps falls back to the seed.
+        with_generator = getattr(noise, "generate_noise_with_generator", None)
+        # A guider of another pack may define sample without the generator argument.
+        accepted = inspect.signature(guider.sample).parameters.values()
+        if with_generator is None or not any(
+            p.name == "noise_generator" or p.kind is p.VAR_KEYWORD for p in accepted
+        ):
+            initial, stream = noise.generate_noise(latent), {}
+        else:
+            initial, generator = with_generator(latent)
+            stream = {"noise_generator": generator}
         with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
-                to_runtime(noise.generate_noise(latent)),
+                to_runtime(initial),
                 samples,
                 sampler,
                 materialize_latent(sigmas),
@@ -227,6 +242,7 @@ class SamplerCustomAdvanced(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise.seed,
+                **stream,
             )
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())

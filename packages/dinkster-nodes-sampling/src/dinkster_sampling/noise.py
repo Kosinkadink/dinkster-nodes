@@ -37,6 +37,16 @@ class _RandomNoise:
     seed: int
 
     def generate_noise(self, latent: object) -> Any:
+        return self.generate_noise_with_generator(latent)[0]
+
+    def generate_noise_with_generator(self, latent: object) -> tuple[Any, Any]:
+        """Return the noise and the CPU generator it was drawn from, advanced past it.
+
+        A sampler that takes its initial noise from this method hands the generator to
+        sampling as noise_generator. The value holds a seed, not a generator: every call
+        makes a generator of its own, so a value that feeds several samplers never hands
+        one of them a stream another has drawn from.
+        """
         materialized = materialize_latent(latent)
         if not isinstance(materialized, Mapping):
             raise TypeError("latent must be a mapping")
@@ -45,10 +55,10 @@ class _RandomNoise:
         if samples is None:
             raise ValueError("latent is missing samples")
         initialize_inference_process()
-        sample = importlib.import_module("dinkster_inference.sample")
-        return to_public(
-            sample.prepare_noise(to_runtime(samples), self.seed, source.get("batch_index")), samples
+        noise, generator = noise_and_generator(
+            to_runtime(samples), self.seed, source.get("batch_index")
         )
+        return to_public(noise, samples), generator
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,19 @@ class _EmptyNoise:
         initialize_inference_process()
         sample = importlib.import_module("dinkster_inference.sample")
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
+
+
+def noise_and_generator(samples: Any, seed: int, batch_index: object) -> tuple[Any, Any]:
+    """Return a sampling call's initial noise and the CPU generator it was drawn from.
+
+    The caller hands the generator to sampling as noise_generator. A sampler that draws
+    noise during its steps then continues the stream the initial noise came from, as it
+    did when both came from the stream the seed had set. The generator belongs to this
+    call: nothing else draws from it.
+    """
+    generator = importlib.import_module("dinkster_inference.sampling_seed").generator(seed)
+    sample = importlib.import_module("dinkster_inference.sample")
+    return sample.prepare_noise(samples, seed, batch_index, generator=generator), generator
 
 
 def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
