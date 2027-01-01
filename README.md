@@ -20,16 +20,9 @@ Not every model runs on every device. Check the
 before bringing over a workflow. The optional [NVIDIA RTX](docs/packs/nvidia-rtx.md)
 pack needs an NVIDIA RTX card and is not available on Apple Silicon.
 
-To work from a terminal instead, [install the CLI](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#install-from-pip)
-and run one setup command. On NVIDIA, `--variant` selects the CUDA build and
-`--gpu 0` assigns the first card. Use the index from `nvidia-smi` to select
-another card.
-
-| Computer | Setup command |
-| --- | --- |
-| Windows with NVIDIA | `dinkster setup --variant win-nvidia --gpu 0` |
-| Linux with NVIDIA | `dinkster setup --variant linux-nvidia --gpu 0` |
-| Apple Silicon | `dinkster setup --variant mac-arm64` |
+To work from a terminal instead, follow [Dinkster's CLI setup guide](https://github.com/Kosinkadink/Dinkster#install-and-start-with-the-cli)
+for installation and GPU selection. With CLI 0.0.28, explicitly select your
+NVIDIA card during setup.
 
 These guides describe this checkout. Your installed versions may differ.
 
