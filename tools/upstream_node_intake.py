@@ -225,12 +225,15 @@ def pack_owners(
     return owners, sources, targets
 
 
-def route(node: UpstreamNode, owners: dict[str, set[str]], before: dict[str, UpstreamNode]) -> str:
+def route(
+    node: UpstreamNode, owners: dict[str, set[str]], before: dict[str, UpstreamNode]
+) -> tuple[str, str | None]:
+    """Keep new IDs in their family namespace, independent of the release unit."""
     existing = owners.get(node.name, set())
     if len(existing) == 1:
-        return next(iter(existing))
+        return next(iter(existing)), None
     if node.api:
-        return "dinkster-nodes-remote"
+        return "dinkster-nodes-remote", None
     for family in (
         "minimax",
         "hunyuan",
@@ -244,39 +247,39 @@ def route(node: UpstreamNode, owners: dict[str, set[str]], before: dict[str, Ups
         "void",
     ):
         if node.class_name.lower().startswith(family):
-            return f"dinkster-{family}"
+            return "dinkster-model-families", f"dinkster.{family}"
     siblings = {
         owner
         for name, previous in before.items()
         if previous.path == node.path
         for owner in owners.get(name, set())
     }
-    if len(siblings) == 1:
-        return next(iter(siblings))
     # Model-family names take precedence over a general modality in the filename.
     family = re.search(
         r"(?:^|_)(minimax|wan|flux|qwen|ltx|hunyuan|cosmos|hidream|seedvr|void)(?:_|\.|$)",
         Path(node.path).name,
     )
     if family:
-        return f"dinkster-{family[1]}"
-    for token, pack in (
-        ("audio", "audio"),
-        ("video", "video"),
-        ("image", "image"),
-        ("mask", "image"),
-        ("latent", "latent"),
-        ("conditioning", "conditioning"),
-        ("sampl", "sampling"),
-        ("upscale", "upscale"),
-        ("text", "text"),
-        ("3d", "3d"),
-        ("mesh", "3d"),
-        ("splat", "3d"),
+        return "dinkster-model-families", f"dinkster.{family[1]}"
+    for token, pack, namespace in (
+        ("audio", "media", "audio"),
+        ("video", "media", "video"),
+        ("image", "media", "image"),
+        ("mask", "media", "image"),
+        ("latent", "core", "latent"),
+        ("conditioning", "core", "conditioning"),
+        ("sampl", "core", "sampling"),
+        ("upscale", "media", "upscale"),
+        ("text", "utilities", "text"),
+        ("3d", "3d", "3d"),
+        ("mesh", "3d", "3d"),
+        ("splat", "3d", "3d"),
     ):
-        if token in node.path.lower():
-            return f"dinkster-{pack}"
-    return "dinkster-utilities"
+        if token in node.path.lower() and (len(siblings) != 1 or f"dinkster-{pack}" in siblings):
+            return f"dinkster-{pack}", f"dinkster.{namespace}"
+    if len(siblings) == 1:
+        return next(iter(siblings)), None
+    return "dinkster-utilities", "dinkster.utilities"
 
 
 def inspect_changes(root: Path, inference: Path, base: str, head: str) -> dict[str, object]:
@@ -309,7 +312,7 @@ def inspect_changes(root: Path, inference: Path, base: str, head: str) -> dict[s
         old = before.get(name)
         if old and old.digest == node.digest and old.class_name == node.class_name:
             continue
-        pack = route(node, owners, before)
+        pack, namespace = route(node, owners, before)
         if pack not in sources:
             raise ValueError(f"{name}: destination pack {pack} is absent")
         existing = sorted(owners.get(name, set()))
@@ -324,10 +327,16 @@ def inspect_changes(root: Path, inference: Path, base: str, head: str) -> dict[s
             reason = "Update the existing native replacement; do not register a duplicate node"
         elif not entry:
             reason = "Destination pack needs a native static node entry point"
+        elif namespace is None and len(manifest["namespaces"]) != 1:
+            reason = "Choose a node namespace within the consolidated pack"
         proposal = None
         if not reason:
             proposal = translate(
-                name, node.class_name, node.source, manifest["namespaces"][0], entry.split(":")[0]
+                name,
+                node.class_name,
+                node.source,
+                namespace or manifest["namespaces"][0],
+                entry.split(":")[0],
             )
             reason = proposal.reason
         rows.append(

@@ -16,33 +16,32 @@ from dinkster_api.v1 import (
     Record,
     assemble_video,
 )
-from dinkster_conditioning.clip import CLIPTextEncode
+from dinkster_core.conditioning.clip import CLIPTextEncode
+from dinkster_core.latent.audio_vae import VAEDecodeAudio
+from dinkster_core.latent.vae import VAEDecode
+from dinkster_core.models.device_routing import apply_model_preferences
+from dinkster_core.models.lora_file_loaders import LoraLoaderModelOnly
+from dinkster_core.models.model_advanced import ModelAttentionBackend
+from dinkster_core.sampling.standard_sampling import KSampler
 from dinkster_inference_wire.conditioning_wire import (
     ConditioningCarrier,
+    PayloadBinding,
     decode_conditioning_carrier,
     encode_conditioning_carrier,
+    make_conditioning_carrier,
 )
-from dinkster_latent.audio_vae import VAEDecodeAudio
-from dinkster_latent.vae import VAEDecode
 from dinkster_memory import resident
 from dinkster_memory.reservations import plan_for_invocation
-from dinkster_minimax import (
+from dinkster_model_families.minimax import native
+from dinkster_model_families.minimax.context_windows import MiniMaxH3ContextWindows
+from dinkster_model_families.minimax.continuation import MiniMaxH3Continue, MiniMaxH3Join
+from dinkster_model_families.minimax.minimax_h3_latent import (
     EmptyMiniMaxH3LatentAV,
     MiniMaxH3AddGuide,
-    MiniMaxH3ContextWindows,
-    MiniMaxH3Continue,
     MiniMaxH3ImageToVideo,
-    MiniMaxH3Join,
-    MiniMaxH3ReferenceToVideo,
-    native,
 )
-from dinkster_models.device_routing import (
-    apply_model_preferences,
-)
-from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
-from dinkster_models.model_advanced import ModelAttentionBackend
+from dinkster_model_families.minimax.minimax_h3_reference import MiniMaxH3ReferenceToVideo
 from dinkster_pack_helpers import native_memory
-from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
@@ -55,7 +54,7 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     encoder = SimpleNamespace(encode_buffer=lambda ids: memoryview(rows))
     monkeypatch.setattr(native, "MIXED_WORKER", True)
     monkeypatch.setattr(native, "_engine", lambda *_: encoder)
-    monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
+    monkeypatch.setattr(native_memory.native_pool, "use_devices", lambda _: nullcontext())
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None, 1, 1, 1)
     managed = clip.encode_from_tokens_scheduled([7, 11])
     assert isinstance(managed, list)
@@ -287,8 +286,8 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
     )
     patch = LocalAssetRef("control", "model/patch", 1, "patch")
     base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, 100, 0, 0, 80, 20)
-    text = native.PayloadBinding("text", (1, 2, 3), "F32", "minimax_h3.qwen3_vl", bytes(24))
-    positive = native.make_conditioning_carrier(native._text_record(text), (text,))
+    text = PayloadBinding("text", (1, 2, 3), "F32", "minimax_h3.qwen3_vl", bytes(24))
+    positive = make_conditioning_carrier(native._text_record(text), (text,))
     hint = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
     assert isinstance(hint, dict)
     apply = native.ApplyMiniMaxH3ControlLatent.execute

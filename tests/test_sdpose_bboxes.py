@@ -5,7 +5,7 @@ import copy
 import pytest
 from dinkster_api.v1 import Region, RegionItem, Regions
 from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
-from dinkster_vision_sdpose.sdpose import SDPoseFaceBBoxes
+from dinkster_vision.sdpose.sdpose import SDPoseFaceBBoxes
 
 
 @pytest.mark.parametrize(

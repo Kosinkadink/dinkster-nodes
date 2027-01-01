@@ -27,9 +27,9 @@ from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, graph_to_wire
 from dinkster_protocol import AssetFolderContext, SavedArtifact
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_server import ServerLibrary, create_app
-from dinkster_text.save_text import SaveText
 from dinkster_utilities import register_types
 from dinkster_utilities.primitive import Mount, PrimitiveString
+from dinkster_utilities.text.save_text import SaveText
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 from dinkster_workers.saved_artifacts import SavedArtifactAuthority
@@ -256,7 +256,8 @@ def test_save_text_executes_through_the_ordinary_manifest(
 
     async def scenario() -> None:
         manifest = (
-            Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-text/dinkster-pack.toml"
+            Path(__file__).resolve().parents[1]
+            / "packages/dinkster-nodes-utilities/dinkster-pack.toml"
         )
         composer = ServingComposer(
             worker_env={

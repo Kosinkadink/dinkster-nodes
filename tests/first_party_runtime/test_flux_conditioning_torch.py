@@ -95,9 +95,8 @@ def test_flux_ordinary_manifest(tmp_path: Path, in_process: bool) -> None:
                 encoding="ascii",
             )
             for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-                ("dinkster-flux", "dinkster_flux"),
+                ("dinkster-core", "dinkster_core"),
+                ("dinkster-model-families", "dinkster_model_families"),
             ):
                 await composer.add_pack(
                     _installed_pack_spec(identity, module, in_process=in_process)

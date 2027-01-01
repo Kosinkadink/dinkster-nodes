@@ -333,13 +333,13 @@ def test_model_patch_models_manifest_and_fixture_hosts(
             fixture_manifest.write_text(
                 '[pack]\nname = "model-patch-fixture"\npublisher = "dinkster"\n'
                 'namespaces = ["model-patch-fixture"]\n'
-                '[pack.dependencies]\ndinkster-models = ">=0.0.1,<1"\n'
+                '[pack.dependencies]\ndinkster-core = ">=0.0.1,<1"\n'
                 f'[pack.entry]\nnodes = "{module}:NODES"\n'
                 f'types = "{module}:register_inference_types"\n',
                 encoding="ascii",
             )
             root = Path(__file__).resolve().parents[2]
-            models_manifest = root / "packages/dinkster-nodes-models/dinkster-pack.toml"
+            models_manifest = root / "packages/dinkster-nodes-core/dinkster-pack.toml"
             manifests = (models_manifest, fixture_manifest)
             for manifest in manifests:
                 await composer.add_pack(
@@ -347,7 +347,7 @@ def test_model_patch_models_manifest_and_fixture_hosts(
                         manifest=manifest,
                         in_process=in_process,
                         trust_reserved=manifest == models_manifest,
-                        packs={"dinkster-models": PackInfo("dinkster-models", version="0.0.1")}
+                        packs={"dinkster-core": PackInfo("dinkster-core", version="0.0.1")}
                         if manifest == models_manifest
                         else None,
                         worker_group=None if in_process else "model-patch-fixture",

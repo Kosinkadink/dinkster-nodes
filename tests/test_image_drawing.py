@@ -5,7 +5,7 @@ import hashlib
 import numpy as np
 import pytest
 from dinkster_api.v1 import Record
-from dinkster_image.drawing import DrawMask, DrawText, MakeImage
+from dinkster_media.image.drawing import DrawMask, DrawText, MakeImage
 
 
 def _run(node: type, **kwargs: object) -> dict[str, object]:

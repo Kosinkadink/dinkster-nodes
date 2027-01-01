@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from dinkster_assets import AssetRef, AssetVault, LibraryStore
-from dinkster_audio.audio_io import LoadAudio
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine, EventListener
+from dinkster_media.audio.audio_io import LoadAudio
 from dinkster_server import ServerLibrary, create_app
 from dinkster_values import (
     TypeRegistry,

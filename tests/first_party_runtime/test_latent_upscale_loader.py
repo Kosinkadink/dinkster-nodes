@@ -23,8 +23,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
 )
 from dinkster_assets import digest_file
-from dinkster_minimax.latent_upscale import MiniMaxH3LatentUpscaleWithModel
-from dinkster_models.latent_upscale_loader import LatentUpscaleModelLoader
+from dinkster_core.models.latent_upscale_loader import LatentUpscaleModelLoader
+from dinkster_model_families.minimax.latent_upscale import MiniMaxH3LatentUpscaleWithModel
 from safetensors.torch import save_file
 
 

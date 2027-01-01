@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 import torch
 from dinkster_api.v1 import MultiStreamLatent, initialize_inference_process
-from dinkster_sampling import custom_sampling
-from dinkster_sampling.noise import DisableNoise
-from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced, PrepareSampling
+from dinkster_core.sampling import custom_sampling
+from dinkster_core.sampling.noise import DisableNoise
+from dinkster_core.sampling.standard_sampling import KSampler, KSamplerAdvanced, PrepareSampling
 from dinkster_schema import use_reporter
 
 # Expected values below are hand-derived from the fixture model x -> x / 4,

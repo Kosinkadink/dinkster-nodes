@@ -93,7 +93,7 @@ def test_camera_angle_native_manifest_executes_twice(tmp_path: Path, in_process:
         manifest = (
             Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-3d/dinkster-pack.toml"
         )
-        image_manifest = manifest.parent.parent / "dinkster-nodes-image/dinkster-pack.toml"
+        image_manifest = manifest.parent.parent / "dinkster-nodes-media/dinkster-pack.toml"
         (tmp_path / "camera_angle_fixture.py").write_text(
             "from test_camera_angle import CameraAngleInspect\n"
             "from dinkster_api.v1 import register_inference_types\n"
@@ -121,7 +121,7 @@ def test_camera_angle_native_manifest_executes_twice(tmp_path: Path, in_process:
                     manifest=image_manifest,
                     in_process=in_process,
                     trust_reserved=True,
-                    packs={"dinkster-image": PackInfo("dinkster-image", version="0.0.1")},
+                    packs={"dinkster-media": PackInfo("dinkster-media", version="0.0.1")},
                 )
             )
             await composer.add_pack(

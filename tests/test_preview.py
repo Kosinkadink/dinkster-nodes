@@ -10,9 +10,9 @@ from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_schema import build_node_types, build_schemas, validate_replacement_references
-from dinkster_text.text import ConvertToText
 from dinkster_utilities import NODES, register_types
 from dinkster_utilities.preview import Preview
+from dinkster_utilities.text.text import ConvertToText
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_values.model import PyObjPayload
 from dinkster_workers import InProcessWorker

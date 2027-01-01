@@ -185,10 +185,10 @@ def test_native_advanced_loader_runs_after_common_source_preflight(
             )
             await composer.add_pack(
                 PackSpec(
-                    manifest=manifest.parent.parent / "dinkster-nodes-image/dinkster-pack.toml",
+                    manifest=manifest.parent.parent / "dinkster-nodes-media/dinkster-pack.toml",
                     in_process=in_process,
                     trust_reserved=True,
-                    packs={"dinkster-image": PackInfo("dinkster-image", version="0.0.1")},
+                    packs={"dinkster-media": PackInfo("dinkster-media", version="0.0.1")},
                 )
             )
             await composer.add_pack(
@@ -891,7 +891,7 @@ def test_file3d_previews_keep_original_assets_through_ordinary_hosts(
         try:
             for path in (
                 Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-image/dinkster-pack.toml",
+                / "packages/dinkster-nodes-media/dinkster-pack.toml",
                 Path(__file__).resolve().parents[1]
                 / "packages/dinkster-nodes-3d/dinkster-pack.toml",
                 manifest,
@@ -901,8 +901,8 @@ def test_file3d_previews_keep_original_assets_through_ordinary_hosts(
                         manifest=path,
                         in_process=in_process,
                         trust_reserved=path != manifest,
-                        packs={"dinkster-image": PackInfo("dinkster-image", version="0.0.1")}
-                        if path.parent.name == "dinkster-nodes-image"
+                        packs={"dinkster-media": PackInfo("dinkster-media", version="0.0.1")}
+                        if path.parent.name == "dinkster-nodes-media"
                         else None,
                     )
                 )
@@ -1220,7 +1220,7 @@ def test_advanced_3d_save_ordinary_hosts_twice(
         try:
             for path in (
                 Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-image/dinkster-pack.toml",
+                / "packages/dinkster-nodes-media/dinkster-pack.toml",
                 Path(__file__).resolve().parents[1]
                 / "packages/dinkster-nodes-3d/dinkster-pack.toml",
                 manifest,
@@ -1230,8 +1230,8 @@ def test_advanced_3d_save_ordinary_hosts_twice(
                         manifest=path,
                         in_process=in_process,
                         trust_reserved=path != manifest,
-                        packs={"dinkster-image": PackInfo("dinkster-image", version="0.0.1")}
-                        if path.parent.name == "dinkster-nodes-image"
+                        packs={"dinkster-media": PackInfo("dinkster-media", version="0.0.1")}
+                        if path.parent.name == "dinkster-nodes-media"
                         else None,
                     )
                 )

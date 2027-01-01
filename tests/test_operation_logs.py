@@ -4,9 +4,9 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 
 import pytest
+from dinkster_core.sampling import progress
+from dinkster_core.sampling.standard_sampling import KSampler
 from dinkster_pack_helpers.operation_logs import loading
-from dinkster_sampling import progress
-from dinkster_sampling.standard_sampling import KSampler
 from dinkster_schema import use_reporter
 
 

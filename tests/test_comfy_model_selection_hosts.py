@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr
-from dinkster_models import model_selections
+from dinkster_core.models import model_selections
 
 class VAE:
     def __init__(self, **kwargs):
@@ -179,7 +179,7 @@ def test_native_selection_loaders_in_public_hosts(tmp_path: Path, mode: str) -> 
     encoder = table.bind_name("vendor/encoder.bin", "model/text-encoder")
     assert encoder is not None
     (tmp_path / "encoder-wire.json").write_text(json.dumps(encoder.to_wire()))
-    native = root / "packages/dinkster-nodes-models/dinkster-pack.toml"
+    native = root / "packages/dinkster-nodes-core/dinkster-pack.toml"
     environment = {
         **os.environ,
         "DINKSTER_MOUNTS_SNAPSHOT": str(tmp_path / "snapshot.json"),

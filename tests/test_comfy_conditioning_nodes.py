@@ -10,10 +10,8 @@ from typing import Any, cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import Input, Item, Members, Node, NodeSchema, Output, TypeExpr, schema_to_wire
-from dinkster_audio_models import NODES as AUDIO_MODEL_NODES
-from dinkster_audio_models.conditioning import ConditioningStableAudio
-from dinkster_conditioning import NODES
-from dinkster_conditioning.conditioning import (
+from dinkster_core.conditioning import NODES
+from dinkster_core.conditioning.conditioning import (
     ConditioningAverage,
     ConditioningCombine,
     ConditioningConcat,
@@ -27,11 +25,12 @@ from dinkster_conditioning.conditioning import (
     ConditioningZeroOut,
 )
 from dinkster_graph import Graph, GraphNode, Link
+from dinkster_model_families.audio_models import NODES as AUDIO_MODEL_NODES
+from dinkster_model_families.audio_models.conditioning import ConditioningStableAudio
 from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
-from dinkster_server import PackInfo
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -560,40 +559,34 @@ def test_manifest_links_raw_conditioning_through_the_resident_codec_without_host
         try:
             manifest = (
                 Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-conditioning/dinkster-pack.toml"
+                / "packages/dinkster-nodes-core/dinkster-pack.toml"
             )
             (tmp_path / "conditioning_fixture_sources.py").write_text(
                 "from test_comfy_conditioning_nodes import ConditioningScalarInspector\n"
                 "from test_comfy_conditioning_nodes import ConditioningScalarSource\n"
-                "from dinkster_conditioning import NODES as CONDITIONING_NODES\n"
-                "from dinkster_conditioning import consumers, plan_reservations\n"
-                "from dinkster_conditioning.types import register_types\n"
-                "NODES = (*CONDITIONING_NODES, ConditioningScalarSource, "
-                "ConditioningScalarInspector)\n",
+                "from dinkster_api.v1 import register_inference_types\n"
+                "NODES = (ConditioningScalarSource, ConditioningScalarInspector)\n",
                 encoding="ascii",
             )
             source_manifest = tmp_path / "dinkster-pack.toml"
             source_manifest.write_text(
-                manifest.read_text(encoding="ascii")
-                .replace("namespaces = [", 'namespaces = ["conditioning-fixture",')
-                .replace("dinkster_conditioning:", "conditioning_fixture_sources:")
-                .replace(
-                    "dinkster_conditioning.types:register_types",
-                    "conditioning_fixture_sources:register_types",
-                ),
+                '[pack]\nname="conditioning-fixture"\npublisher="dinkster"\n'
+                'namespaces=["conditioning-fixture"]\n[pack.entry]\n'
+                'nodes="conditioning_fixture_sources:NODES"\n'
+                'types="conditioning_fixture_sources:register_inference_types"\n',
                 encoding="ascii",
             )
-            await composer.add_pack(
-                PackSpec(
-                    manifest=manifest.parent.parent / "dinkster-nodes-latent/dinkster-pack.toml",
-                    in_process=in_process,
-                    trust_reserved=True,
-                    packs={"dinkster-latent": PackInfo("Latent", version="0.0.1")},
+            manifests = (manifest, source_manifest)
+            for selected in manifests:
+                await composer.add_pack(
+                    PackSpec(
+                        manifest=selected,
+                        in_process=in_process,
+                        trust_reserved=True,
+                        worker_group=None if in_process else "conditioning-fixture",
+                        group_manifests=() if in_process else manifests,
+                    )
                 )
-            )
-            await composer.add_pack(
-                PackSpec(manifest=source_manifest, in_process=in_process, trust_reserved=True)
-            )
             nodes = {
                 "source": GraphNode("conditioning-fixture.source"),
                 "source_inspect": GraphNode(

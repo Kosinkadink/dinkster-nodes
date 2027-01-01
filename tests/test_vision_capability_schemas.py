@@ -16,14 +16,14 @@ from tests.async_scenarios import run_scenario
     ("pack", "module", "node_type", "input_id"),
     (
         (
-            "upscale",
-            "dinkster_upscale",
+            "media",
+            "dinkster_media",
             "dinkster.upscale.upscale_model_loader",
             "model_name",
         ),
         (
-            "vision-background-removal",
-            "dinkster_vision_background_removal",
+            "vision",
+            "dinkster_vision",
             "dinkster.vision.background.removal.load_background_removal_model",
             "bg_removal_name",
         ),

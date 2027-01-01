@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 import torch
-from dinkster_sampling import custom_sampling
+from dinkster_core.sampling import custom_sampling
 
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
@@ -119,14 +119,7 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
     async def scenario() -> None:
         root = Path(__file__).resolve().parent
         specs = (
-            *(
-                _installed_pack_spec(identity, module, in_process=in_process)
-                for identity, module in (
-                    ("dinkster-latent", "dinkster_latent"),
-                    ("dinkster-conditioning", "dinkster_conditioning"),
-                    ("dinkster-sampling", "dinkster_sampling"),
-                )
-            ),
+            _installed_pack_spec("dinkster-core", "dinkster_core", in_process=in_process),
             PackSpec(root / "fixtures/custom_sampling/dinkster-pack.toml"),
         )
         manifests = tuple(Path(spec.manifest) for spec in specs)

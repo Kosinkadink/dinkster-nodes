@@ -32,14 +32,14 @@ from dinkster_api.v1 import (  # noqa: E402
     materialize_image,
     materialize_latent,
 )
+from dinkster_core.latent.post_processing import BatchLatentsNode  # noqa: E402
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
-from dinkster_image.media_batch import Batch  # noqa: E402
-from dinkster_image.media_lists import ListToBatch  # noqa: E402
-from dinkster_image.ported.image_filters import ImageBlur  # noqa: E402
-from dinkster_image.ported.post_processing import (  # noqa: E402
+from dinkster_media.image.media_batch import Batch  # noqa: E402
+from dinkster_media.image.media_lists import ListToBatch  # noqa: E402
+from dinkster_media.image.ported.image_filters import ImageBlur  # noqa: E402
+from dinkster_media.image.ported.post_processing import (  # noqa: E402
     ColorTransfer,
 )
-from dinkster_latent.post_processing import BatchLatentsNode  # noqa: E402
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec  # noqa: E402
 
@@ -385,8 +385,8 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                 encoding="ascii",
             )
             for identity, module in (
-                ("dinkster-image", "dinkster_image"),
-                ("dinkster-latent", "dinkster_latent"),
+                ("dinkster-media", "dinkster_media"),
+                ("dinkster-core", "dinkster_core"),
             ):
                 await composer.add_pack(
                     _installed_pack_spec(identity, module, in_process=in_process)

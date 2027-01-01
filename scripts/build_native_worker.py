@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomli-w==1.2.0"]
 # ///
-"""Prepare a managed MiniMax source or isolated native worker wheels."""
+"""Prepare managed model families or isolated native worker wheels."""
 
 import argparse
 import json
@@ -16,6 +16,10 @@ import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 RUNTIME = "dinkster-runtime[text]==0.1.6"
+NATIVE_PACKS = {
+    "core": ("models", "conditioning", "sampling"),
+    "model-families": ("minimax",),
+}
 CATALOGS = {
     "models": {
         "ExecutionPreferences": "execution_preferences",
@@ -43,7 +47,7 @@ CATALOGS = {
 
 def managed_source(output: Path) -> None:
     """Keep all ordinary nodes and pin the runtime in the managed pack lock."""
-    source = PACKAGES / "dinkster-nodes-minimax"
+    source = PACKAGES / "dinkster-nodes-model-families"
     output.mkdir()
     shutil.copytree(source / "src", output / "src", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(source / "locales", output / "locales")
@@ -58,18 +62,19 @@ def managed_source(output: Path) -> None:
     english.write_text(json.dumps(locale))
     config = tomllib.loads((source / "pyproject.toml").read_text())
     # Only the managed catalog registers load_h3 with the Models loader.
-    config["project"]["dependencies"].extend([RUNTIME, "dinkster-models>=0.0.35"])
+    config["project"]["dependencies"].extend([RUNTIME, "dinkster-core>=0.0.1"])
     config["project"]["classifiers"] = ["Private :: Do Not Upload"]
     config["tool"].pop("uv", None)
     (output / "pyproject.toml").write_text(tomli_w.dumps(config))
     manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())
     manifest["pack"]["requires"].append(RUNTIME)
-    manifest["pack"]["dependencies"] = {"dinkster-models": ">=0.0.35"}
-    manifest["pack"]["entry"]["nodes"] = "dinkster_minimax.managed_catalog:NODES"
+    manifest["pack"].setdefault("dependencies", {})["dinkster-core"] = ">=0.0.1"
+    manifest["pack"]["entry"]["nodes"] = "dinkster_model_families.minimax.managed_catalog:NODES"
     (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
-    (output / "src/dinkster_minimax/managed_catalog.py").write_text(
-        "from dinkster_models.model_selections import native_loaders\n"
-        f"from . import NODES as STANDARD, {', '.join(additional)}\n"
+    (output / "src/dinkster_model_families/minimax/managed_catalog.py").write_text(
+        "from dinkster_core.models.model_selections import native_loaders\n"
+        "from .. import NODES as STANDARD\n"
+        f"from . import {', '.join(additional)}\n"
         "from .native import load_h3\n"
         "native_loaders.append(load_h3)\n"
         f"NODES = STANDARD + ({', '.join(additional)},)\n"
@@ -80,9 +85,9 @@ def build(output: Path) -> None:
     # Parts share one installed distribution. Use separate environments because
     # the full catalogs also expose nodes that need Torch at execution time.
     versions: dict[str, str] = {}
-    for name in ("pack-helpers", *CATALOGS):
+    for name in ("pack-helpers", *NATIVE_PACKS):
         source = PACKAGES / (
-            f"dinkster-nodes-{name}" if name in CATALOGS else "dinkster-pack-helpers"
+            f"dinkster-nodes-{name}" if name in NATIVE_PACKS else "dinkster-pack-helpers"
         )
         config = tomllib.loads((source / "pyproject.toml").read_text())
         project = config["project"]
@@ -90,38 +95,38 @@ def build(output: Path) -> None:
         project["version"] += "+native"
         project["classifiers"] = ["Private :: Do Not Upload"]
         versions[name] = f"{project['name']}=={project['version']}"
-        requirements = ["dinkster-api>=0.0.21,<0.1"]
+        requirements = [r for r in project["dependencies"] if r.startswith("dinkster-api")]
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             package = stage / "src" / module
             shutil.copytree(
                 source / "src" / module, package, ignore=shutil.ignore_patterns("__pycache__")
             )
-            if name in CATALOGS:
+            if name in NATIVE_PACKS:
                 manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())["pack"]
                 manifest["requires"] = [versions["pack-helpers"]]
-                if name == "sampling":
-                    # The restricted native interface exposes only KSampler.
-                    del manifest["blueprints"]
-                    del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
-                        "blueprints"
-                    ]
                 requirements.extend(manifest["requires"])
-                if name == "minimax":
-                    # Its template uses nodes outside the restricted native interface.
-                    del manifest["templates"]
-                    del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
-                        "templates"
-                    ]
-                if name == "models":
+                # Both resources use nodes outside the restricted native interface.
+                resource = "blueprints" if name == "core" else "templates"
+                del manifest[resource]
+                del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][resource]
+                if name == "core":
                     del manifest["entry"]["choices"], manifest["entry"]["telemetry"]
-                manifest["entry"]["nodes"] = f"{module}.native_catalog:NODES"
-                exports = ", ".join(CATALOGS[name])
-                (package / "native_catalog.py").write_text(
-                    f"from . import {exports}\nNODES = ({exports},)\n"
+                # Sampling and MiniMax detect their native signatures by this sibling module.
+                owner = "sampling" if name == "core" else "minimax"
+                manifest["entry"]["nodes"] = f"{module}.{owner}.native_catalog:NODES"
+                imports = []
+                exports = []
+                node_ids = set()
+                for part in NATIVE_PACKS[name]:
+                    catalog = CATALOGS[part]
+                    imports.append(f"from ..{part} import {', '.join(catalog)}\n")
+                    exports.extend(catalog)
+                    node_ids.update(f"dinkster.{part}.{suffix}" for suffix in catalog.values())
+                (package / owner / "native_catalog.py").write_text(
+                    "".join(imports) + f"NODES = ({', '.join(exports)},)\n"
                 )
                 (stage / "dinkster-pack.toml").write_text(tomli_w.dumps({"pack": manifest}))
-                node_ids = {f"dinkster.{name}.{suffix}" for suffix in CATALOGS[name].values()}
                 (stage / "locales").mkdir()
                 for path in (source / "locales").glob("*.json"):
                     locale = json.loads(path.read_bytes())

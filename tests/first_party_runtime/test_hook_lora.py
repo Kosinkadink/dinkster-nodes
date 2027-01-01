@@ -22,8 +22,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
 )
 from dinkster_assets import AssetError, MountDef, MountTable, digest_file
+from dinkster_core.models.hook_lora import CreateHookLora, CreateHookLoraModelOnly
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_models.hook_lora import CreateHookLora, CreateHookLoraModelOnly
 
 from dinkster.compose import PackSpec, ServingComposer
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
@@ -215,7 +215,7 @@ def test_lora_hooks_execute_through_fixture_pack_on_both_hosts(
     async def scenario() -> None:
         root = Path(__file__).resolve().parents[2]
         manifest = Path(__file__).parent / "fixtures/lora_hooks/dinkster-pack.toml"
-        native = root / "packages/dinkster-nodes-models/dinkster-pack.toml"
+        native = root / "packages/dinkster-nodes-core/dinkster-pack.toml"
         manifests = (native, manifest)
         composer = ServingComposer(
             worker_env={
@@ -232,7 +232,7 @@ def test_lora_hooks_execute_through_fixture_pack_on_both_hosts(
                         manifest=entry,
                         in_process=in_process,
                         trust_reserved=True,
-                        packs={"dinkster-models": PackInfo("Models", version="0.0.1")}
+                        packs={"dinkster-core": PackInfo("Models", version="0.0.1")}
                         if entry == native
                         else None,
                         worker_group=None if in_process else "lora-hooks-fixture",

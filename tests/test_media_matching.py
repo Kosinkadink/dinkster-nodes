@@ -8,18 +8,18 @@ import torch
 import torch.nn.functional as F
 from dinkster_3d.mesh_view_bake import BakeTextureFromViews
 from dinkster_api.v1 import Item, Members, Record, Region, RegionItem, Regions, TriangleMeshBatch
+from dinkster_core.latent.image_dimensions import GetLatentSize
+from dinkster_core.latent.post_processing import BatchLatentsNode
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
-from dinkster_image.layers_from_bounding_boxes import LayersFromBoundingBoxes
-from dinkster_image.media_batch import Batch
-from dinkster_image.media_lists import ListToBatch
-from dinkster_image.paste import CompositeImages, PasteBack
-from dinkster_image.ported.compositing import PorterDuffImageComposite
-from dinkster_image.ported.image_file_tools import Painter
-from dinkster_image.ported.image_layers import AddLayer
-from dinkster_image.size import ImageInfo
-from dinkster_latent.image_dimensions import GetLatentSize
-from dinkster_latent.post_processing import BatchLatentsNode
+from dinkster_media.image.layers_from_bounding_boxes import LayersFromBoundingBoxes
+from dinkster_media.image.media_batch import Batch
+from dinkster_media.image.media_lists import ListToBatch
+from dinkster_media.image.paste import CompositeImages, PasteBack
+from dinkster_media.image.ported.compositing import PorterDuffImageComposite
+from dinkster_media.image.ported.image_file_tools import Painter
+from dinkster_media.image.ported.image_layers import AddLayer
+from dinkster_media.image.size import ImageInfo
 from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_image_channels,

@@ -18,12 +18,12 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
 )
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_sampling.advanced_samplers import (
+from dinkster_core.sampling.advanced_samplers import (
     SamplerLCMUpscale,
     sample_euler_cfg_pp_alternative,
     sample_lcm_upscale,
 )
+from dinkster_graph import Graph, GraphNode, Link
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
@@ -441,14 +441,7 @@ def test_advanced_samplers_cross_ordinary_manifest_hosts_twice_with_cache(
                 encoding="ascii",
             )
             specs = (
-                *(
-                    _installed_pack_spec(identity, module, in_process=in_process)
-                    for identity, module in (
-                        ("dinkster-latent", "dinkster_latent"),
-                        ("dinkster-conditioning", "dinkster_conditioning"),
-                        ("dinkster-sampling", "dinkster_sampling"),
-                    )
-                ),
+                _installed_pack_spec("dinkster-core", "dinkster_core", in_process=in_process),
                 PackSpec(fixture_manifest),
             )
             for spec in specs:
