@@ -165,7 +165,6 @@ FRAME_PARAMS: dict[str, Any] = {"fit_rules": {name: list(rule) for name, rule in
 def window_rows(
     source: str, *, edited: bool = False
 ) -> tuple[Section | Input | Choice | Editor, ...]:
-    defer_size = f"linked({source})" + (" or (known(crop) and crop == 'on')" if edited else "")
     multiple = (
         "fit_to.size_multiple if fit_to == 'custom' else "
         + "".join(
@@ -251,7 +250,7 @@ def window_rows(
                 default=0,
                 # Saved files omit a source-sized side. A wire has no file
                 # facts at admission, so its omitted side already used zero.
-                automatic=Formula(f"0 if {defer_size} else {side}({source})"),
+                automatic=Formula(f"0 if linked({source}) else {side}({source})"),
                 automatic_fallback_safe=True,
                 widget=NumberWidget(
                     min=0,
@@ -259,9 +258,7 @@ def window_rows(
                     step=1,
                     special={0: "auto"},
                     chain=NumberChain(("width", "height"), "follow_picture"),
-                    auto_value=Formula(
-                        ("0 if known(crop) and crop == 'on' else " if edited else "") + fitted
-                    ),
+                    auto_value=Formula(fitted),
                 ),
             )
             for side, fitted in (("width", fitted_width), ("height", fitted_height))
@@ -276,8 +273,7 @@ def window_rows(
             default="lanczos",
             widget=ComboWidget((*RESIZE_METHODS, "bicubic (ffmpeg)")),
             disabled=Formula(
-                ("not (known(crop) and crop == 'on') and " if edited else "")
-                + f"width({source}) > 0 and height({source}) > 0 and "
+                f"width({source}) > 0 and height({source}) > 0 and "
                 f"width({source}) == {fitted_width} and "
                 f"height({source}) == {fitted_height}"
             ),

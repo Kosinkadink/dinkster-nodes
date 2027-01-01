@@ -6,12 +6,10 @@ import numpy as np
 import pytest
 from dinkster_api.v1 import (
     Record,
-    SlotValue,
     assemble_video,
     disassemble_video,
     image_input,
 )
-from dinkster_media.image.crop import Crop
 from dinkster_media.video.video_edits import TrimVideo
 from dinkster_media.video.video_frames import GetVideoFrames
 from dinkster_media.video.video_load_preview import LoadVideoPreview
@@ -34,15 +32,13 @@ def test_whole_clip_preserves_source_and_strict_cuts_still_fail() -> None:
             )
 
 
-def test_load_video_samples_the_cut_and_preserves_the_cropped_size(
+def test_load_video_samples_the_cut_and_preserves_the_source_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DINKSTER_PACK_SCRATCH", str(tmp_path))
     schema = LoadVideoPreview.define_schema()
     choices = {
         "unit": "frames",
-        "crop": "on",
-        "crop.set_by": "edges",
         "frames": "on",
         "frames.pick": "every-nth",
         "frames.fit_to": "nothing",
@@ -63,21 +59,18 @@ def test_load_video_samples_the_cut_and_preserves_the_cropped_size(
     )
     assert "frames.frame_count" not in auto and "frames.start_frame" not in auto
     assert auto["frames.fps"].value == 0
-    assert auto["frames.width"].value == auto["frames.height"].value == 0
+    assert (auto["frames.width"].value, auto["frames.height"].value) == (1920, 1080)
 
     pixels = np.arange(12 * 8 * 10 * 3).reshape(12, 8, 10, 3).astype(np.uint8)
     waveform = np.arange(16000, dtype=np.float32).reshape(1, 1, -1) / 16000
     source = assemble_video(pixels, fps=6, audio={"waveform": waveform, "sample_rate": 8000})
     unit = Record("frames", {"start_frame": 2, "frame_count": 6})
-    edges = Record("edges", {"left": 3, "bottom": 2})
     pick = Record("every-nth", {"nth": 3})
     trimmed = TrimVideo.execute(video=source, unit=unit)["video"]
-    cropped = Crop.execute(input=SlotValue("video", trimmed), set_by=edges)["result_kind"]["result"]
-    expected = GetVideoFrames.execute(video=cropped, pick=pick)
+    expected = GetVideoFrames.execute(video=trimmed, pick=pick)
     result = LoadVideoPreview.execute(
         file=source,
         unit=unit,
-        crop=Record("on", {"set_by": edges}),
         frames=Record("on", {"pick": pick}),
     )
     frames = result["frames"]
@@ -85,7 +78,7 @@ def test_load_video_samples_the_cut_and_preserves_the_cropped_size(
     np.testing.assert_array_equal(image_input(frames["images"]), image_input(expected["images"]))
     np.testing.assert_array_equal(frames["audio"]["waveform"], expected["audio"]["waveform"])
     assert frames["audio"]["waveform"].shape[-1] == 8000
-    assert frames["images"].shape == (2, 6, 6, 3)
+    assert frames["images"].shape == (2, 8, 10, 3)
     np.testing.assert_array_equal(
         image_input(disassemble_video(result["video"])["images"]), image_input(expected["images"])
     )

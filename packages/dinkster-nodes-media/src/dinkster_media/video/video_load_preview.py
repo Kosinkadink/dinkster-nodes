@@ -20,16 +20,7 @@ from dinkster_api.v1 import (
     Record,
     TypeExpr,
     Use,
-    coerce_video,
     effective_video_facts,
-)
-
-from dinkster_media.image.crop import (
-    CROP_FIELDS,
-    crop_controls,
-    crop_video,
-    even_video_box,
-    manual_crop_box,
 )
 
 from .video_edits import TRIM_FIELDS, trim_controls, trim_video
@@ -49,8 +40,9 @@ class LoadVideoPreview(Node):
         outputs = frame_outputs(edited=True)
         pins = tuple(Use(row.id) for row in outputs if isinstance(row, Output))
         cut_frames = Formula(
-            "min(max(1, frames(file) - unit.start_frame), "
-            "unit.frame_count if unit.frame_count > 0 else frames(file)) "
+            "(frames(file) if unit.start_frame == 0 and unit.frame_count == 0 else "
+            "min(max(1, round(duration(file) * fps(file)) - unit.start_frame), "
+            "unit.frame_count if unit.frame_count > 0 else round(duration(file) * fps(file)))) "
             "if unit == 'frames' else "
             "frames(file) if unit.start_time == 0 and unit.duration == 0 else "
             "ceil(fps(file) * min(duration(file), "
@@ -63,7 +55,7 @@ class LoadVideoPreview(Node):
             display_name="Load Video (Preview)",
             category="video",
             derived={"cut_frames": cut_frames, **frame_estimates("file", "frames.", edited=True)},
-            search_terms=("trim", "crop", "sampling"),
+            search_terms=("trim", "frame selection", "sampling"),
             body=(
                 video_file(),
                 Editor(
@@ -75,17 +67,13 @@ class LoadVideoPreview(Node):
                             "fromInputs": True,
                             "videoEdits": True,
                             "singleRange": True,
-                            "editSwitches": ["crop", "frames"],
                             **FRAME_PARAMS,
                         },
                         reads={
                             "video": "file",
                             **{f"frames.{name}": f"frames.{name}" for name in SELECTION_FIELDS},
                         },
-                        writes={
-                            **TRIM_FIELDS,
-                            **{part: f"crop.{field}" for part, field in CROP_FIELDS.items()},
-                        },
+                        writes=TRIM_FIELDS,
                     ),
                 ),
                 Note(
@@ -98,15 +86,6 @@ class LoadVideoPreview(Node):
                     visible=Formula("frames == 'on'"),
                 ),
                 *trim_controls(label="Trim"),
-                Choice(
-                    "crop",
-                    required=False,
-                    label="Crop",
-                    options=(
-                        Option("off"),
-                        Option("on", rows=crop_controls()),
-                    ),
-                ),
                 Choice(
                     "frames",
                     label="Frame Selection",
@@ -143,7 +122,6 @@ class LoadVideoPreview(Node):
         frames: Record | None = None,
         unit: Record | None = None,
         strict_duration: bool = False,
-        crop: Record | None = None,
     ) -> Mapping[str, object]:
         value = load_source(file)
         if unit is not None:
@@ -156,13 +134,6 @@ class LoadVideoPreview(Node):
                 extent = None
             if start or (length and (extent is None or length != float(cast(float, extent)))):
                 value = trim_video(value, unit, strict_duration)
-        if crop is not None and crop.key == "on":
-            facts = effective_video_facts(value)
-            width, height = cast(int, facts["width"]), cast(int, facts["height"])
-            box = manual_crop_box(
-                cast(Record, crop["set_by"]), width, height, cast(int, crop.get("multiple_of", 1))
-            )
-            value = coerce_video(crop_video(value, [even_video_box(box, width, height)]))
         return cls.outputs(
             **load_frames(value, frames if frames is not None else Record("off", {}), edited=True)
         )
