@@ -2,7 +2,7 @@
 
 Model Families holds the [Dinkster](https://github.com/Kosinkadink/Dinkster)
 nodes that serve one model family each: its latents, conditioning, guides and
-samplers. General loading and sampling nodes are in [Core](../dinkster-nodes-core/).
+samplers. General loading and sampling nodes are in [Core](core.md).
 It is one of the seven default packs.
 
 See the [repository guide](../../README.md) for setup and for how packs are
@@ -28,15 +28,15 @@ installed and updated. This guide describes the checkout.
 | `dinkster.void` | VOID inpaint conditioning, quadmask preprocessing, sampling and warped noise |
 | `dinkster.wan` | Wan video, including Fun Control, camera, HuMo and SCAIL-2 |
 
-The [manifest](dinkster-pack.toml) also ships the "Continue MiniMax H3 in
-rounds" [template](templates/) and a removal note for `wanBlockSwap`.
+The [manifest](../../packages/dinkster-nodes-model-families/dinkster-pack.toml) also ships the "Continue MiniMax H3 in
+rounds" [template](../../packages/dinkster-nodes-model-families/templates/) and a removal note for `wanBlockSwap`.
 
 ## Layout
 
-The [manifest](dinkster-pack.toml) names `dinkster_model_families:NODES` as the node
+The [manifest](../../packages/dinkster-nodes-model-families/dinkster-pack.toml) names `dinkster_model_families:NODES` as the node
 collection. Each family is a package under
-[src/dinkster_model_families](src/dinkster_model_families/), with tests in
-[tests](tests/) and node names in [locales](locales/). `dinkster-pack.toml` is
+[src/dinkster_model_families](../../packages/dinkster-nodes-model-families/src/dinkster_model_families/), with tests in
+[tests](../../packages/dinkster-nodes-model-families/tests/) and node names in [locales](../../packages/dinkster-nodes-model-families/locales/). `dinkster-pack.toml` is
 the public boundary: `NODES` and `register_types` are host wiring, not a
 Python API for other packs.
 

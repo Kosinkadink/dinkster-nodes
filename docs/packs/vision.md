@@ -23,10 +23,10 @@ installed and updated. This guide describes the checkout.
 
 ## Layout
 
-The [manifest](dinkster-pack.toml) names `dinkster_vision:NODES` as the node
+The [manifest](../../packages/dinkster-nodes-vision/dinkster-pack.toml) names `dinkster_vision:NODES` as the node
 collection. Each model is a package under
-[src/dinkster_vision](src/dinkster_vision/), with tests in
-[tests](tests/) and node names in [locales](locales/). `dinkster-pack.toml` is
+[src/dinkster_vision](../../packages/dinkster-nodes-vision/src/dinkster_vision/), with tests in
+[tests](../../packages/dinkster-nodes-vision/tests/) and node names in [locales](../../packages/dinkster-nodes-vision/locales/). `dinkster-pack.toml` is
 the public boundary: `NODES` and `register_types` are host wiring, not a
 Python API for other packs.
 

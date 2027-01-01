@@ -17,7 +17,7 @@ checkout. During setup, [choose your GPU](https://github.com/Kosinkadink/Dinkste
 
 Not every model runs on every device. Check the
 [supported models](https://github.com/Kosinkadink/Dinkster/blob/main/SUPPORTED.md)
-before bringing over a workflow. The optional [NVIDIA RTX](packages/dinkster-nodes-nvidia-rtx/)
+before bringing over a workflow. The optional [NVIDIA RTX](docs/packs/nvidia-rtx.md)
 pack needs an NVIDIA RTX card and is not available on Apple Silicon.
 
 To work from a terminal instead, [install the CLI](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#install-from-pip)
@@ -39,14 +39,14 @@ This checkout builds eight packs. Each name links to that pack's guide.
 
 | Pack | Pack name | What it covers |
 | --- | --- | --- |
-| [Core](packages/dinkster-nodes-core/) | `dinkster-core` | Model loading and patching, conditioning, latents and sampling |
-| [Media](packages/dinkster-nodes-media/) | `dinkster-media` | Images, masks, regions, poses, video, audio and model upscaling |
-| [Model Families](packages/dinkster-nodes-model-families/) | `dinkster-model-families` | Nodes for one model family each, such as Flux, Wan, LTX, Qwen and MiniMax |
-| [Vision](packages/dinkster-nodes-vision/) | `dinkster-vision` | Detection, segmentation, depth, pose and background removal models |
-| [3D](packages/dinkster-nodes-3d/) | `dinkster-3d` | Meshes, Gaussian splats, cameras, baking and 3D files |
-| [Utilities](packages/dinkster-nodes-utilities/) | `dinkster-utilities` | Values, text, math, lists, switches and previews |
-| [Partner Nodes](packages/dinkster-nodes-remote/) | `dinkster-nodes-remote` | Client for nodes that run on partner services through the Dinkster gateway |
-| [NVIDIA RTX](packages/dinkster-nodes-nvidia-rtx/) | `dinkster-nvidia-rtx` | RTX Video Super Resolution, HDR and Frame Generation |
+| [Core](docs/packs/core.md) | `dinkster-core` | Model loading and patching, conditioning, latents and sampling |
+| [Media](docs/packs/media.md) | `dinkster-media` | Images, masks, regions, poses, video, audio and model upscaling |
+| [Model Families](docs/packs/model-families.md) | `dinkster-model-families` | Nodes for one model family each, such as Flux, Wan, LTX, Qwen and MiniMax |
+| [Vision](docs/packs/vision.md) | `dinkster-vision` | Detection, segmentation, depth, pose and background removal models |
+| [3D](docs/packs/3d.md) | `dinkster-3d` | Meshes, Gaussian splats, cameras, baking and 3D files |
+| [Utilities](docs/packs/utilities.md) | `dinkster-utilities` | Values, text, math, lists, switches and previews |
+| [Partner Nodes](docs/packs/remote.md) | `dinkster-nodes-remote` | Client for nodes that run on partner services through the Dinkster gateway |
+| [NVIDIA RTX](docs/packs/nvidia-rtx.md) | `dinkster-nvidia-rtx` | RTX Video Super Resolution, HDR and Frame Generation |
 
 The first seven are the default set, and NVIDIA RTX is optional. Each pack
 updates as a unit. Node ids keep their namespaces: for example,

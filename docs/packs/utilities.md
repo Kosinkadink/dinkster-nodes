@@ -16,9 +16,9 @@ installed and updated. This guide describes the checkout.
 
 ## Layout
 
-The [manifest](dinkster-pack.toml) names `dinkster_utilities:NODES` as the node
-collection. Source is under [src/dinkster_utilities](src/dinkster_utilities/), with tests in
-[tests](tests/) and node names in [locales](locales/). `dinkster-pack.toml` is
+The [manifest](../../packages/dinkster-nodes-utilities/dinkster-pack.toml) names `dinkster_utilities:NODES` as the node
+collection. Source is under [src/dinkster_utilities](../../packages/dinkster-nodes-utilities/src/dinkster_utilities/), with tests in
+[tests](../../packages/dinkster-nodes-utilities/tests/) and node names in [locales](../../packages/dinkster-nodes-utilities/locales/). `dinkster-pack.toml` is
 the public boundary: `NODES` and `register_types` are host wiring, not a
 Python API for other packs.
 

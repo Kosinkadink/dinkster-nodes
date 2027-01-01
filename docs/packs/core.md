@@ -16,17 +16,17 @@ installed and updated. This guide describes the checkout.
 | `dinkster.models` | Checkpoint, diffusion model, CLIP, VAE and LoRA loaders and savers, model merging, patches such as FreeU and Torch Compile, hooks, context windows and device selection |
 | `dinkster.sampling` | KSampler and custom sampling, guiders, schedulers, sigmas, noise and guidance patches |
 
-The [manifest](dinkster-pack.toml) also ships the Sampler Custom, KSampler and
-KSampler Advanced [blueprints](blueprints/), and removal notes for four
+The [manifest](../../packages/dinkster-nodes-core/dinkster-pack.toml) also ships the Sampler Custom, KSampler and
+KSampler Advanced [blueprints](../../packages/dinkster-nodes-core/blueprints/), and removal notes for four
 ComfyUI nodes that have no successor: `CheckpointLoader`, `DiffusersLoader`,
 `ControlNetApply` and `PerpNeg`.
 
 ## Layout
 
-The [manifest](dinkster-pack.toml) names `dinkster_core:NODES` as the node
+The [manifest](../../packages/dinkster-nodes-core/dinkster-pack.toml) names `dinkster_core:NODES` as the node
 collection. Source is grouped by namespace under
-[src/dinkster_core](src/dinkster_core/), with tests in
-[tests](tests/) and node names in [locales](locales/). `dinkster-pack.toml` is
+[src/dinkster_core](../../packages/dinkster-nodes-core/src/dinkster_core/), with tests in
+[tests](../../packages/dinkster-nodes-core/tests/) and node names in [locales](../../packages/dinkster-nodes-core/locales/). `dinkster-pack.toml` is
 the public boundary: `NODES` and `register_types` are host wiring, not a
 Python API for other packs.
 
