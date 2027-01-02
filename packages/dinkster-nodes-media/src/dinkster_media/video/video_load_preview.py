@@ -114,13 +114,27 @@ class LoadVideoPreview(Node):
     def define_schema(cls) -> NodeSchema:
         load_as, *pins = frame_outputs(edited=True)
         width, height = fitted_size("file")
-        resize = Section(
-            "resize",
-            label="Resize",
-            collapsed=True,
-            rows=tuple(Use(k) for k in ("width", "height", "method", "fit_to")),
-        )
-        result = Note(
+        resized = f"({width} != width(file) or {height} != height(file))"
+
+        def outputs(*, whole: bool) -> tuple[Note, Note, Section]:
+            w, h = ("width(file)", "height(file)") if whole else (width, height)
+            choice = Use("load_as", required=False, default=None) if whole else Use("load_as")
+            return (
+                Note(
+                    "result",
+                    Formula(
+                        f"str({w}) + ' x ' + str({h}) + ' / ' + "
+                        "(str(fitted_frame_count) if known(fitted_frame_count) else '?') + "
+                        "' frames / ' + (fixed(selected_fps, 2) if known(selected_fps) else '?') "
+                        "+ ' fps'"
+                    ),
+                    unknown="Output unknown",
+                ),
+                Note("format_hint", Formula("'latent' if load_as == 'latent' else 'images'")),
+                Section("more", label="More outputs", collapsed=True, rows=(choice, *pins)),
+            )
+
+        fit_result = Note(
             "fit_result",
             Formula(
                 "str(width(file)) + ' x ' + str(height(file)) + ' -> ' + "
@@ -129,6 +143,27 @@ class LoadVideoPreview(Node):
             ),
             visible=Formula("fit_to != 'nothing'"),
             unknown="Model fit available after running",
+        )
+        adjustments = (
+            Note(
+                "fit_hint",
+                Formula(
+                    f"('custom size' if {resized} else '') if fit_to == 'nothing' "
+                    "else fit_to + ' / ' + ('pending' if not known(fitted_frame_count) "
+                    "or not known(width(file)) or not known(height(file)) else "
+                    "('size + frames' if selected_frames != fitted_frame_count else 'size') "
+                    f"if {resized} else 'frames' if selected_frames != fitted_frame_count "
+                    "else 'unchanged')"
+                ),
+                unknown="Pending",
+            ),
+            Section(
+                "resize",
+                label="Resize",
+                collapsed=True,
+                rows=(Use("width"), Use("height"), Use("method"), Use("fit_to"), fit_result),
+            ),
+            *outputs(whole=False),
         )
         cut_frames = Formula(
             "(frames(file) if unit.start_frame == 0 and unit.frame_count == 0 else "
@@ -198,6 +233,17 @@ class LoadVideoPreview(Node):
                         {
                             "unfolded": True,
                             "compactPreset": "GetVideoFrames",
+                            "compactPresetOpenSections": ["frames.more"],
+                            "legacyChoiceOptions": {"frames": ["window"]},
+                            "sectionPresentation": {
+                                "trim": {"summaryNote": "range"},
+                                "frames.resize": {"summaryNote": "frames.fit_hint"},
+                                "frames.more": {
+                                    "connectedPorts": True,
+                                    "summaryNote": "frames.format_hint",
+                                },
+                            },
+                            "prominentNote": "frames.result",
                             "replacementChoices": {
                                 "dinkster.video.load_video": {"frames.fit_to": "frames.fit_to"},
                                 "dinkster.video.get_video_frames": {"frames.fit_to": "fit_to"},
@@ -218,13 +264,13 @@ class LoadVideoPreview(Node):
                     ),
                 ),
                 Note(
-                    "selection",
-                    Formula(
-                        "str(cut_frames) + ' source, ' + str(fitted_frame_count) + "
-                        "' kept at ' + fixed(selected_fps, 2) + ' fps'"
+                    "range",
+                    Formula("str(cut_frames) + ' frames'"),
+                    visible=Formula(
+                        "unit.start_frame != 0 or unit.frame_count != 0 if unit == 'frames' "
+                        "else unit.start_time != 0 or unit.duration != 0"
                     ),
-                    unknown="Kept frames and rate available after running",
-                    visible=Formula("frames != 'off'"),
+                    unknown="Unknown range",
                 ),
                 Section("trim", label="Trim", collapsed=True, rows=trim_controls()),
                 Choice(
@@ -234,31 +280,28 @@ class LoadVideoPreview(Node):
                     shared=(*window_rows("file", edited=True), load_as),
                     options=(
                         # Saved whole-file graphs have no nested load_as selection.
-                        Option("off", rows=(Use("load_as", required=False, default=None), *pins)),
+                        Option("off", rows=outputs(whole=True)),
                         Option(
                             "on",
                             rows=(
                                 Use("fps"),
                                 Use("pick"),
                                 Use("max_output_frames"),
-                                resize,
-                                result,
-                                Use("load_as"),
-                                *pins,
+                                *adjustments,
                             ),
                         ),
                         Option(
                             "window",
-                            label="window after fps",
+                            label="on with range",
                             rows=(
                                 Use("fps"),
-                                Use("start_frame"),
-                                Use("frame_count"),
+                                Section(
+                                    "range",
+                                    label="Frame range at selected FPS",
+                                    rows=(Use("start_frame"), Use("frame_count")),
+                                ),
                                 Use("pick"),
-                                resize,
-                                result,
-                                Use("load_as"),
-                                *pins,
+                                *adjustments,
                             ),
                         ),
                     ),

@@ -84,19 +84,30 @@ def test_load_video_samples_the_cut_and_preserves_the_source_size(
     )
 
 
-def test_imported_window_counts_converted_frames_after_source_trim() -> None:
+@pytest.mark.parametrize(
+    ("pick", "count", "indices"),
+    [
+        (Record("every-frame", {}), 3, [12, 14, 16]),
+        (Record("every-nth", {"nth": 2}), 3, [12, 16, 20]),
+        (Record("evenly-spaced", {"count": 3}), 6, [12, 16, 22]),
+        (Record("random", {"count": 3, "seed": 5}), 6, [16, 20, 22]),
+    ],
+)
+def test_imported_window_counts_converted_frames_after_source_trim(
+    pick: Record, count: int, indices: list[int]
+) -> None:
     pixels = np.broadcast_to(np.arange(48, dtype=np.uint8)[:, None, None, None] * 5, (48, 8, 8, 3))
     source = assemble_video(pixels.copy(), fps=8)
     unit = Record("frames", {"start_frame": 8, "frame_count": 32})
     window = Record(
         "window",
-        {"fps": 4.0, "start_frame": 3, "frame_count": 2, "pick": Record("every-nth", {"nth": 2})},
+        {"fps": 4.0, "start_frame": 2, "frame_count": count, "pick": pick},
     )
     with use_needed_outputs(("frames.images",)):
         result = LoadVideoPreview.execute(file=source, unit=unit, frames=window)
     assert set(result["frames"]) == {"images"}
     samples = image_input(result["frames"]["images"])[:, 0, 0, 0]
-    np.testing.assert_array_equal(np.round(samples * 255 / 5), [14, 18])
+    np.testing.assert_array_equal(np.round(samples * 255 / 5), indices)
 
 
 def test_output_limit_survives_stride_changes_without_shortening_trim() -> None:
