@@ -421,6 +421,10 @@ class PickFromLatentBatch(Node):
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
                             label="skip missing",
+                            tooltip=(
+                                "On: ignore individual indexes outside the latent batch. "
+                                "Off: stop on a missing index. Ranges are clipped either way."
+                            ),
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),

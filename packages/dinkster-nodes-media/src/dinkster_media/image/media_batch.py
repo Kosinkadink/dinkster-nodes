@@ -477,6 +477,11 @@ class PickFromBatch(Node):
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
                             label="skip missing",
+                            tooltip=(
+                                "On: skip missing indexes, move an out-of-range start to the "
+                                "nearest end and cap random picks at the batch size. "
+                                "Off: stop with an error in those cases."
+                            ),
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),

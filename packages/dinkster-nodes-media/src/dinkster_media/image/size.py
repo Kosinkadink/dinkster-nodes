@@ -54,7 +54,7 @@ from dinkster_api.v1 import (
     resize_edit,
     rotate_90_edit,
 )
-from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.batch_resize import ANTIALIAS_HELP, RESIZE_METHODS
 from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
 from dinkster_pack_helpers.declaration_types import INT as INT
 from dinkster_pack_helpers.declaration_types import MASK as MASK
@@ -302,7 +302,11 @@ class Resize(Node):
                     default="size",
                     shared=(number("length", 1024, 1),),
                 ),
-                replace(number("multiple", 1, 1), label="multiple of"),
+                replace(
+                    number("multiple", 1, 1),
+                    label="multiple of",
+                    tooltip="Align both sides to multiples of this many pixels. 1 is off.",
+                ),
                 Section(
                     "details",
                     label="Details",
@@ -321,6 +325,7 @@ class Resize(Node):
                             "antialias",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
+                            tooltip=ANTIALIAS_HELP,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
                         ),
@@ -333,6 +338,12 @@ class Resize(Node):
                                 fit_options=True,
                             ),
                             label="multiple by",
+                            tooltip=(
+                                "Lower rounds down. Nearest breaks ties toward an even "
+                                "multiplier: with a multiple of 8, 20 becomes 16 and 28 "
+                                "becomes 32. Crop trims edges to preserve shape when possible. "
+                                "Stretch can change proportions."
+                            ),
                             disabled=Formula("multiple == 1"),
                         ),
                     ),
@@ -976,7 +987,18 @@ class Pad(Node):
                                 for side in ("width", "height")
                             ),
                         ),
-                        Option("to a multiple", rows=(number("multiple", 64, 1),)),
+                        Option(
+                            "to a multiple",
+                            rows=(
+                                replace(
+                                    number("multiple", 64, 1),
+                                    tooltip=(
+                                        "Pad each side length up to a multiple of this many "
+                                        "pixels. A dimension that already fits stays unchanged."
+                                    ),
+                                ),
+                            ),
+                        ),
                     ),
                     default="by sides",
                 ),

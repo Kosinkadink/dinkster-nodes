@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     blend,
 )
 from dinkster_pack_helpers.batch_resize import (
+    ANTIALIAS_HELP,
     RESIZE_METHODS,
     batch_count_input,
     composite_output_channels,
@@ -126,6 +127,7 @@ class PasteBack(Node):
                             "antialias",
                             BOOL,
                             default=True,
+                            tooltip=ANTIALIAS_HELP,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             disabled=Formula("method not in ['bilinear', 'bicubic']"),
                         ),

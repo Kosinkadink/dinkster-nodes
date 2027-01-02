@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -62,7 +63,13 @@ class SplitImageToTileList(Node):
                 Input("image", _IMAGE),
                 _integer("tile_width", 1024, 64, _MAX_RESOLUTION),
                 _integer("tile_height", 1024, 64, _MAX_RESOLUTION),
-                _integer("overlap", 128, 0, 4096),
+                replace(
+                    _integer("overlap", 128, 0, 4096),
+                    tooltip=(
+                        "Pixels to share between neighboring tiles. Edge tiles can overlap more "
+                        "to fit the image. Use the same setting when merging."
+                    ),
+                ),
                 Output("IMAGE", _IMAGE_LIST),
             ),
         )
@@ -101,7 +108,13 @@ class ImageMergeTileList(Node):
                 Input("image_list", _IMAGE_LIST),
                 _integer("final_width", 1024, 64, 32_768),
                 _integer("final_height", 1024, 64, 32_768),
-                _integer("overlap", 128, 0, 4096),
+                replace(
+                    _integer("overlap", 128, 0, 4096),
+                    tooltip=(
+                        "Match the split overlap in pixels to place tiles correctly. "
+                        "A positive value softens tile edges when blending."
+                    ),
+                ),
                 Output("IMAGE", _IMAGE),
             ),
         )

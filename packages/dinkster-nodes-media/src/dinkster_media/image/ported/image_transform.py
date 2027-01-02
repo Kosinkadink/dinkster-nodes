@@ -41,6 +41,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import (
+    ANTIALIAS_HELP,
     RESIZE_METHODS,
     batch_count_input,
     match_batch_counts,
@@ -192,6 +193,7 @@ class ImageStitch(Node):
                             "antialias",
                             _BOOLEAN,
                             default=True,
+                            tooltip=ANTIALIAS_HELP,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
                         ),
