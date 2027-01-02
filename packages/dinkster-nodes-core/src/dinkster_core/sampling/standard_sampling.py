@@ -208,15 +208,25 @@ def _prepare(
     """
     samplers = samplers_for(sampler_name)
     model = prepare_sampling_model(model)
-    sigmas = samplers.KSampler(
-        model,
-        steps=steps,
-        device=model.load_device,
-        sampler=sampler_name,
-        scheduler=scheduler,
-        denoise=denoise,
-        model_options=model.model_options,
-    ).sigmas
+    import torch
+
+    if denoise <= 0:
+        sigmas = torch.FloatTensor([])
+    else:
+        if scheduler not in samplers.SCHEDULER_NAMES:
+            scheduler = samplers.SCHEDULER_NAMES[0]
+        partial = denoise <= 0.9999
+        intervals = int(steps / denoise) if partial else steps
+        # These solvers jump from the second-to-last interval directly to zero.
+        discard = sampler_name in ("dpm_2", "dpm_2_ancestral", *_UNIPC)
+        sigmas = samplers.calculate_sigmas(
+            model.get_model_object("model_sampling"), scheduler, intervals + int(discard)
+        )
+        if discard:
+            sigmas = torch.cat((sigmas[:-2], sigmas[-1:]))
+        sigmas = sigmas.to(model.load_device)
+        if partial:
+            sigmas = sigmas[-(steps + 1) :]
     if last_step is not None and last_step < len(sigmas) - 1:
         sigmas = sigmas[: last_step + 1]
         if force_full_denoise:

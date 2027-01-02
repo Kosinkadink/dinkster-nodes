@@ -38,8 +38,9 @@ def test_first_party_primitives_execute_and_feed_preview() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
         register_types(registry)
+        schemas = build_schemas(NODES)
         engine = Engine(
-            schemas=build_schemas(NODES),
+            schemas=schemas,
             registry=registry,
             worker=InProcessWorker(build_node_types(NODES), registry),
             cache=MemoryLRUCache(),
@@ -68,7 +69,9 @@ def test_first_party_primitives_execute_and_feed_preview() -> None:
             "dinkster.utilities.mount", {"value": Link("mount", "mount")}
         )
         result = await engine.run(Graph(nodes=nodes), list(nodes))
-        for key, _leaf, output, type_id, value in cases:
+        for key, leaf, output, type_id, value in cases:
+            known = schemas[f"dinkster.utilities.{leaf}"].outputs[0].known_value
+            assert known is not None and known.input == "value"
             actual = result.outputs[key][output]
             assert actual.type_id == type_id
             assert actual.resolve() == value

@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID
 
-from dinkster_registry import artifact_digest
+from dinkster_registry import Lockfile, artifact_digest
 from dinkster_supervisor.environment_state import content_digest
 
 from dinkster.registries import NamedRegistry, RegistryPublishError
 from scripts.prepare_official_publication import published_engine
+from scripts.prepare_stable_selection import retain
 from scripts.protected_publication import (
     REGISTRY,
     _readback,
@@ -26,7 +27,7 @@ from scripts.protected_publication import (
     publication_writer,
     record_intent,
 )
-from scripts.publish_official_packs import publish_official_packs
+from scripts.publish_official_packs import HELPER, publish_official_packs
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -213,14 +214,38 @@ def publish_official_set(
             time.sleep(max(0, min(2, deadline - time.monotonic())))
         # API readback validates official provenance and exact archive/base/lock bindings.
         with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+            work = Path(directory)
+            candidates = frozenset(row["pack"] for row in rows)
+            # An unchanged library belongs to validation, never to the submitted receipt.
+            pins = {
+                package["version"]
+                for member in members
+                for binding in member["locks"].values()
+                for package in binding["lock"]["packages"]
+                if package["name"] == HELPER
+            }
+            if HELPER not in candidates and pins:
+                if len(pins) != 1:
+                    raise ValueError("accepted set has conflicting helper pins")
+                catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
+                sources = work / "sources"
+                sources.mkdir()
+                (work / "locks").mkdir()
+                for _, filename, data in archives:
+                    (sources / filename).write_bytes(data)
+                providers = retain(NamedRegistry("", REGISTRY), work, {HELPER: pins.pop()}, engine)
+                (sources / "official-packs.lock").write_text(
+                    Lockfile.of([*catalog.packs, *providers]).record_json()
+                )
+                pack_locks = [*pack_locks, *(work / "locks").glob("*.pack-lock.json")]
             readback = publish_official_packs(
                 release,
                 sources,
                 base_manifests,
                 pack_locks,
-                Path(directory) / "readback",
+                work / "readback",
                 preflight_registry=REGISTRY,
-                candidate_releases=frozenset(row["pack"] for row in rows),
+                candidate_releases=candidates,
             )
             if any(row["state"] != "active" for row in readback):
                 raise RegistryPublishError("accepted set is not fully ACTIVE in public API")

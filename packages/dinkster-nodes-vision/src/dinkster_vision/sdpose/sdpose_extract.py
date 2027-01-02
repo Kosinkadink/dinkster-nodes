@@ -139,6 +139,7 @@ class SDPoseKeypointExtractor(Node):
         np = importlib.import_module("numpy")
         utils = importlib.import_module("dinkster_inference.utils")
         sample = importlib.import_module("dinkster_inference.sample")
+        samplers = importlib.import_module("dinkster_inference.samplers")
         image = materialize_image(image)
         height, width = image.shape[-3:-1]
         context = lotus_conditioning()
@@ -181,17 +182,18 @@ class SDPoseKeypointExtractor(Node):
         def run(latent: Any) -> Any:
             nonlocal captured
             captured = None
-            sample.sample(
+            sigmas = samplers.calculate_sigmas(
+                clone.get_model_object("model_sampling"), "simple", 1
+            )
+            sample.sample_custom(
                 clone,
                 noise=torch.zeros_like(latent),
-                steps=1,
                 cfg=1.0,
-                sampler_name="euler",
-                scheduler="simple",
+                sampler=samplers.sampler_object("euler"),
+                sigmas=sigmas.to(clone.load_device),
                 positive=context,
                 negative=context,
                 latent_image=latent,
-                disable_noise=True,
                 disable_pbar=True,
             )
             return head(captured)
