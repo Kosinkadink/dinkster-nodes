@@ -283,7 +283,7 @@ def video_file() -> Input:
         label="video",
         widget=AssetWidget(kind="media/video", accept=("video/*", "image/gif"), allow_upload=True),
         source_filename=SourceFilenameSpec("media/video", "input"),
-        file_reader=FileReader("dinkster.video.load_video", "file", "video"),
+        file_reader=FileReader("dinkster.video.load_video_preview", "file", "video"),
     )
 
 
@@ -301,6 +301,7 @@ class LoadVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.video.load_video",
             display_name="Load Video",
+            search_visibility="hidden",
             category="video",
             derived=frame_estimates("file", "frames."),
             search_terms=("video file", "VHS_LoadVideo", "VHS_LoadVideoPath", "LoadVideo"),
