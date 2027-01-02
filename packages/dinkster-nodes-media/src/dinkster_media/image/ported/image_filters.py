@@ -58,14 +58,6 @@ def _number(
     )
 
 
-def _combo(name: str, options: tuple[str, ...]) -> Input:
-    return Input(
-        name,
-        _COMBO,
-        widget=ComboWidget(tuple(ComboOption(option) for option in options)),
-    )
-
-
 def _schema(
     node_type: str, display_name: str, category: str, inputs: tuple[Input | Section, ...]
 ) -> NodeSchema:
@@ -146,7 +138,15 @@ class ImageQuantize(Node):
                 (
                     Input("image", _IMAGE),
                     _number("colors", _INT, 256, 1, 256, 1),
-                    _combo("dither", _DITHER_MODES),
+                    Input(
+                        "dither",
+                        _COMBO,
+                        widget=ComboWidget(tuple(ComboOption(mode) for mode in _DITHER_MODES)),
+                        tooltip=(
+                            "None uses the nearest palette color. Floyd-Steinberg spreads color "
+                            "error to neighbors. Bayer uses a repeating pattern to soften bands."
+                        ),
+                    ),
                 ),
             ),
             "ImageQuantize",

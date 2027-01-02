@@ -64,6 +64,10 @@ class WebcamCapture(Node):
                     "capture_on_queue",
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=True,
+                    tooltip=(
+                        "On: take a new camera picture when you queue the run. "
+                        "Off: capture a picture manually and reuse it until you take another."
+                    ),
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),

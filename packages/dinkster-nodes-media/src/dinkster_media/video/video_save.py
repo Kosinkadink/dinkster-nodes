@@ -162,8 +162,14 @@ def _animated_import(
     return ReplacementRule(from_type=source, source_body=body, cases=tuple(cases))
 
 
-def _switch(name: str, default: bool) -> Input:
-    return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
+def _switch(name: str, default: bool, tooltip: str = "") -> Input:
+    return Input(
+        name,
+        _BOOL,
+        default=default,
+        tooltip=tooltip,
+        widget=BooleanWidget(label_on="on", label_off="off"),
+    )
 
 
 def _expression_input(source: str | None = None) -> InputFamilyMapping:
@@ -1082,7 +1088,12 @@ class SaveVideo(Node):
                                 Use("loop"),
                                 Use("plays"),
                                 _integer("colors", 256, 2, 256),
-                                _switch("dither", True),
+                                _switch(
+                                    "dither",
+                                    True,
+                                    "On: request a pattern of dots to soften color bands. "
+                                    "Off: skip the request. Some GIF encoders ignore it.",
+                                ),
                             ),
                         ),
                         Option(
@@ -1091,7 +1102,12 @@ class SaveVideo(Node):
                                 Use("loop"),
                                 Use("plays"),
                                 Use("quality"),
-                                _switch("lossless", True),
+                                _switch(
+                                    "lossless",
+                                    True,
+                                    "On: preserve frame detail in WebP. Off: lower quality "
+                                    "to reduce file size at the cost of detail.",
+                                ),
                             ),
                         ),
                         Option(
@@ -1139,7 +1155,10 @@ class SaveVideo(Node):
                             "metadata",
                             _BOOL,
                             default=True,
-                            tooltip="Saves the workflow inside the video.",
+                            tooltip=(
+                                "On: include the workflow and prompt in the video when available. "
+                                "Off: leave them out of the video file."
+                            ),
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             visible=Formula(_NOT_ANIMATED),
                         ),
