@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     Curve,
     CurveWidget,
+    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -415,11 +416,6 @@ class CombineHooks(Node):
                         migration=ReplacementMigration(names),
                         source_body=source_body,
                         cases=(case,),
-                        preset_name=f"Combine Hooks [{count}]"
-                        if source.startswith("dinkster.")
-                        else "",
-                        preset_category="advanced/hooks/combine",
-                        preset_search_terms=(f"CombineHooks{count}",),
                     )
                 )
         return NodeSchema(
@@ -433,10 +429,8 @@ class CombineHooks(Node):
                     "hooks",
                     value=Input("hook", _HOOKS, required=False),
                     keys=Numbered("", start=1),
-                    grows="button",
-                    min_members=2,
                     reorderable=True,
-                    add_label="Add hook",
+                    member_label=Formula('"hook " + str(index() + 1)'),
                     open_name=False,
                 ),
             ),
