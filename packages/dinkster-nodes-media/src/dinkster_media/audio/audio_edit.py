@@ -13,6 +13,8 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     Choice,
     ComboWidget,
+    CustomWidgetDescriptor,
+    Editor,
     Group,
     Input,
     InputFamilyMapping,
@@ -165,7 +167,25 @@ class TrimAudio(Node):
             display_name="Trim Audio",
             category="audio",
             search_terms=("Trim Audio Duration",),
-            body=(Input("audio", _AUDIO), _units(trim=True), Output("audio", _AUDIO)),
+            body=(
+                Input("audio", _AUDIO),
+                Editor(
+                    "waveform",
+                    CustomWidgetDescriptor(
+                        "TRIM",
+                        {"unfolded": True, "fromInputs": True, "audio": True},
+                        reads={"audio": "audio", "fps": "unit.fps"},
+                        writes={
+                            "start": "unit.start",
+                            "length": "unit.length",
+                            "start_frame": "unit.start_frame",
+                            "frame_count": "unit.frame_count",
+                        },
+                    ),
+                ),
+                _units(trim=True),
+                Output("audio", _AUDIO),
+            ),
         )
         return replace(
             schema,

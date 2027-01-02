@@ -962,7 +962,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-media"
-version = "0.0.4"
+version = "0.0.5"
 source = { editable = "packages/dinkster-nodes-media" }
 dependencies = [
     { name = "av" },
