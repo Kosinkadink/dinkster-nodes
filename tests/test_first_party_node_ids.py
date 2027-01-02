@@ -50,7 +50,6 @@ _LEGACY_LABELS = {
     ("dinkster.models.clip_vision_loader", "clip_name", "CLIP"),
     ("dinkster.image.load_image", "channels", "Alpha"),
     ("dinkster.image.load_images", "channels", "Alpha"),
-    ("dinkster.video.load_video_preview", "unit", "Trim"),
     ("dinkster.video.load_video_preview", "frames", "Frame Selection"),
     ("dinkster.video.load_video_preview", "max_output_frames", "Max output frames"),
     ("dinkster.utilities.unpack", "set_count", "Set count"),
