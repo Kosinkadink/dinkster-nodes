@@ -559,6 +559,22 @@ def test_unknown_iterator_still_rejects_forged_probes(unknown_audio, field):
         list(iter_audio_chunks({**audio, "probe": probe}, chunk_samples=10))
 
 
+def test_chunk_budget_is_checked_before_allocation_or_decode(unknown_audio, monkeypatch):
+    audio, _, counts = unknown_audio
+    limit = (32 * 1024 * 1024) // (2 * 4)  # stereo float32 frames
+    pcm = np.broadcast_to(np.float32(0), (1, 2, limit + 1))
+    known = {"waveform": pcm, "sample_rate": 8000}
+    monkeypatch.setattr(np, "empty", lambda *a, **kw: pytest.fail("chunk allocated"))
+    monkeypatch.setattr(np, "zeros", lambda *a, **kw: pytest.fail("chunk allocated"))
+    assert list(iter_audio_chunks(audio, sample_count=0, chunk_samples=1)) == []
+    with pytest.raises(ValueError, match="32 MiB"):
+        next(iter_audio_chunks(known, chunk_samples=limit + 1))
+    # Unknown duration cannot clip an unbounded request to a short tail.
+    with pytest.raises(ValueError, match="32 MiB"):
+        next(iter_audio_chunks(audio, chunk_samples=2**64))
+    assert counts["sessions"] == 0
+
+
 @pytest.mark.parametrize(
     "kwargs,error",
     [
@@ -567,7 +583,6 @@ def test_unknown_iterator_still_rejects_forged_probes(unknown_audio, field):
         ({"chunk_samples": True}, ValueError),
         ({"chunk_samples": 1.5}, ValueError),
         ({"chunk_samples": "1"}, ValueError),
-        ({"chunk_samples": 2**64}, ValueError),
         ({"start_sample": -1}, ValueError),
         ({"start_sample": None}, ValueError),
         ({"sample_count": -1}, ValueError),
