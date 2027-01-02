@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-media"
-version = "0.0.3"
+version = "0.0.4"
 description = "Dinkster media nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -9,7 +9,7 @@ dependencies = [
     "av>=18.1,<18.2",
     "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.49,<1",
+    "dinkster-pack-helpers>=0.0.50,<1",
     "kornia",
     "numpy>=1.26",
     "opencv-contrib-python-headless>=5.0,<5.1",
