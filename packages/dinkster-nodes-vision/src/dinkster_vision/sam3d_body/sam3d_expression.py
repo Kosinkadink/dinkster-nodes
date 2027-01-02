@@ -96,7 +96,7 @@ class SAM3DBody_FaceExpression(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Expression",
                     collapsed=True,
                     rows=(
                         Input(

@@ -176,7 +176,7 @@ class SamplerLCMUpscale(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Upscaling",
                         collapsed=True,
                         rows=(
                             Input(
@@ -283,7 +283,7 @@ class SamplerEulerCFGpp(Node):
                 (
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Version",
                         collapsed=True,
                         rows=(
                             Input(

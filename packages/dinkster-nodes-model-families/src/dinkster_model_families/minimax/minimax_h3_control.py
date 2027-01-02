@@ -266,7 +266,7 @@ class MiniMaxH3FunControlNetApply(Node):
                 Input("source_video", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Active Range",
                     collapsed=True,
                     rows=(
                         Input(

@@ -129,7 +129,7 @@ def _schema(*, encode: bool) -> NodeSchema:
                     (
                         Section(
                             "advanced",
-                            label="Advanced",
+                            label="Loop Overlap",
                             collapsed=True,
                             rows=(
                                 Input(

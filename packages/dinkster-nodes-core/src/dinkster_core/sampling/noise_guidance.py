@@ -33,7 +33,7 @@ class EpsilonScaling(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Scale",
                         collapsed=True,
                         rows=(
                             Input(
@@ -183,7 +183,7 @@ class FreSca(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Frequency Bands",
                         collapsed=True,
                         rows=(
                             Input(

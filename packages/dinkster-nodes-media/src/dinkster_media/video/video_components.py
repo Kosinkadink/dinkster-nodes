@@ -111,7 +111,7 @@ class CreateVideo(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Codec",
                     collapsed=True,
                     rows=(
                         Input(

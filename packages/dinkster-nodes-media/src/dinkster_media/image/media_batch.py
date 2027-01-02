@@ -469,7 +469,7 @@ class PickFromBatch(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Missing Items",
                     collapsed=True,
                     rows=(
                         Input(

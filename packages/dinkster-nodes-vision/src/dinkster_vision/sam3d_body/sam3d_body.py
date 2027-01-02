@@ -126,7 +126,7 @@ class SAM3DBody_Smooth(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Smoothing",
                     collapsed=True,
                     rows=(
                         Input(

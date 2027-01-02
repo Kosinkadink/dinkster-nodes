@@ -127,7 +127,7 @@ class FluxKontextMultiReferenceLatentMethod(Node):
                 Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Reference Method",
                     collapsed=True,
                     rows=(
                         Input(

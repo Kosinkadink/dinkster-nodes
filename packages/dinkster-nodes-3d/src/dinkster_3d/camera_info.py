@@ -280,7 +280,7 @@ class CreateCameraInfo(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Camera Target",
                     collapsed=True,
                     rows=(
                         _number(

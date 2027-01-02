@@ -77,7 +77,7 @@ class SplatToMesh(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Cleanup",
                     collapsed=True,
                     rows=(
                         Input(

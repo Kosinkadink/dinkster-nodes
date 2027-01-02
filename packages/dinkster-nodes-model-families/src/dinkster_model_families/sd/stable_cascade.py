@@ -60,7 +60,7 @@ class StableCascade_EmptyLatentImage(Node):
                     default=1,
                     widget=NumberWidget(min=1, max=4096),
                 ),
-                Section("advanced", label="Advanced", collapsed=True, rows=(_COMPRESSION,)),
+                Section("advanced", label="Compression", collapsed=True, rows=(_COMPRESSION,)),
                 *_STAGES,
             ),
         )
@@ -91,7 +91,7 @@ class StableCascade_StageC_VAEEncode(Node):
             body=(
                 Input("image", _IMAGE),
                 Input("vae", _VAE),
-                Section("advanced", label="Advanced", collapsed=True, rows=(_COMPRESSION,)),
+                Section("advanced", label="Compression", collapsed=True, rows=(_COMPRESSION,)),
                 *_STAGES,
             ),
             occupies=("gpu",),

@@ -85,7 +85,7 @@ class _Preview3D(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Scene Info",
                     collapsed=True,
                     rows=(
                         Input(

@@ -48,7 +48,7 @@ class TextEncodeBooguEdit(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Negative Prompt",
                     collapsed=True,
                     rows=(
                         Input(

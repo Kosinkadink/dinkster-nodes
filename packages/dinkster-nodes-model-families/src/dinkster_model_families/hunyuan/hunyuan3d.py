@@ -104,7 +104,7 @@ class VAEDecodeHunyuan3D(Node):
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Decoding",
                     collapsed=True,
                     rows=(
                         Input(

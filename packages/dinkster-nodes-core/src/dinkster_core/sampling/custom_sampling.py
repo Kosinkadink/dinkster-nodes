@@ -141,7 +141,7 @@ class SamplerCustom(Node):
                     Input("latent_image", _LATENT),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Initial Noise",
                         collapsed=True,
                         rows=(
                             Input(

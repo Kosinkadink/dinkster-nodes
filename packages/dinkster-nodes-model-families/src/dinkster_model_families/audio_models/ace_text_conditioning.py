@@ -185,7 +185,7 @@ class TextEncodeAceStepAudio15(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Audio Codes",
                     collapsed=True,
                     rows=(
                         Input(

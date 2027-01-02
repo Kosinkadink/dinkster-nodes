@@ -135,7 +135,7 @@ class SelfAttentionGuidance(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Blur",
                         collapsed=True,
                         rows=(
                             Input(

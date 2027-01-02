@@ -130,7 +130,7 @@ class WanCameraEmbedding(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Camera Intrinsics",
                     collapsed=True,
                     rows=(
                         Input(

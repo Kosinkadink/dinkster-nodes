@@ -53,7 +53,7 @@ class SD_4XUpscale_Conditioning(Node):
                 _float("scale_ratio", 4.0, 0.0, 10.0, 0.01),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Noise Augmentation",
                     collapsed=True,
                     rows=(
                         _float(

@@ -62,7 +62,7 @@ class LTXVReferenceAudio(Node):
                     default=3.0,
                     widget=NumberWidget(min=0.0, max=100.0, step=0.01, precision=2),
                 ),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Section("advanced", label="Active Range", collapsed=True, rows=(*_WINDOW,)),
                 Output("MODEL", _MODEL),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
@@ -152,7 +152,7 @@ class LTXVSpatioTemporalGuidance(Node):
                     default="29",
                     widget=StringWidget(multiline=False),
                 ),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Section("advanced", label="Active Range", collapsed=True, rows=(*_WINDOW,)),
                 Output("MODEL", _MODEL),
             ),
         )
@@ -214,7 +214,7 @@ class LTXVModalityGuidance(Node):
                     default=3.0,
                     widget=NumberWidget(min=1.0, max=100.0, step=0.1, precision=2),
                 ),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Section("advanced", label="Active Range", collapsed=True, rows=(*_WINDOW,)),
                 Output("MODEL", _MODEL),
             ),
         )

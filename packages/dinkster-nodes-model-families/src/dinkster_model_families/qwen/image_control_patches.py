@@ -61,7 +61,7 @@ class QwenImageDiffsynthControlnet(Node):
                     widget=NumberWidget(min=-10.0, max=10.0, step=0.01),
                 ),
                 Input("mask", _MASK, required=False),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_range(),)),
+                Section("advanced", label="Active Range", collapsed=True, rows=(*_range(),)),
                 Output("MODEL", _MODEL),
             ),
         )

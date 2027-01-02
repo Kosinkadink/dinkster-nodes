@@ -3711,7 +3711,7 @@ class GITSScheduler(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Coefficient",
                         collapsed=True,
                         rows=(
                             Input(

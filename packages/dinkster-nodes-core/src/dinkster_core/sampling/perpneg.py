@@ -68,7 +68,7 @@ class PerpNegGuider(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Negative Strength",
                         collapsed=True,
                         rows=(
                             Input(

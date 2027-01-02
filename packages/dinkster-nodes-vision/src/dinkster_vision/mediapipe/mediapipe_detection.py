@@ -257,7 +257,7 @@ class MediaPipeFaceLandmarker(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Detection",
                     collapsed=True,
                     rows=(
                         Input(

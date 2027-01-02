@@ -54,7 +54,7 @@ class TextEncodeMageFlowEdit(Node):
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Negative Prompt",
                     collapsed=True,
                     rows=(
                         Input(

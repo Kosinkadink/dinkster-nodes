@@ -39,7 +39,7 @@ def _schema(node_type: str, *, clip: bool = False, display_name: str = "") -> No
             Input(name, TypeExpr.concrete(value_type)),
             Section(
                 "advanced",
-                label="Advanced",
+                label="Projection Gains",
                 collapsed=True,
                 rows=(
                     _strength("q"),
@@ -157,7 +157,7 @@ class UNetTemporalAttentionMultiply(Node):
                     Input("model", TypeExpr.concrete(MODEL_TYPE)),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Attention Gains",
                         collapsed=True,
                         rows=(
                             _strength("self_structural"),

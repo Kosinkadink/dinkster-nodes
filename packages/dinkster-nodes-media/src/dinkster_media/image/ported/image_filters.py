@@ -396,7 +396,7 @@ class ImageSharpen(Node):
                     Input("image", _IMAGE),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sharpening",
                         collapsed=True,
                         rows=(
                             _number(

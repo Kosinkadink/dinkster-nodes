@@ -246,7 +246,7 @@ class HyperTile(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Tiles",
                         collapsed=True,
                         rows=(
                             Input(
