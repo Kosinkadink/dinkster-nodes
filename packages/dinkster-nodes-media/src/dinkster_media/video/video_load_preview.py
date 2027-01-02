@@ -8,6 +8,7 @@ from typing import cast
 
 from dinkster_api.v1 import (
     VIDEO_TYPE,
+    Button,
     Choice,
     CustomWidgetDescriptor,
     Editor,
@@ -24,6 +25,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    Set,
     TypeExpr,
     Use,
     effective_video_facts,
@@ -124,14 +126,78 @@ class LoadVideoPreview(Node):
                     "result",
                     Formula(
                         f"str({w}) + ' x ' + str({h}) + ' / ' + "
-                        "(str(fitted_frame_count) if known(fitted_frame_count) else '?') + "
-                        "' frames / ' + (fixed(selected_fps, 2) if known(selected_fps) else '?') "
+                        "('~' + str(fitted_frame_count) if known(fitted_frame_count) else '?') + "
+                        "' frames / ' + ('?' if not known(selected_fps) else "
+                        "fixed(selected_fps, 0) if selected_fps == round(selected_fps) "
+                        "else fixed(selected_fps, 2)) "
                         "+ ' fps'"
                     ),
                     unknown="Output unknown",
                 ),
-                Note("format_hint", Formula("'latent' if load_as == 'latent' else 'images'")),
-                Section("more", label="More outputs", collapsed=True, rows=(choice, *pins)),
+                Note(
+                    "format_hint",
+                    Formula(
+                        "('latent' if load_as == 'latent' else 'images') + ', audio, fps, count'"
+                    ),
+                ),
+                Section("more", label="More Outputs", collapsed=True, rows=(choice, *pins)),
+            )
+
+        def selection(*, window: bool) -> tuple[Note, Section]:
+            summary = (
+                "('Stride ' + str(pick.nth) if pick == 'every-nth' else "
+                "'Random ' + str(pick.count) if pick == 'random' else "
+                "'Evenly spaced ' + str(pick.count) if pick == 'evenly-spaced' else '')"
+            )
+            rate = "(fixed(fps, 0) if fps == round(fps) else fixed(fps, 2)) + ' fps'"
+            hint = (
+                "'Range at ' + " + rate
+                if window
+                else f"({summary} if pick != 'every-frame' else {rate} if fps > 0 else '')"
+                " + ((' / ' if pick != 'every-frame' or fps > 0 else '') + 'max ' "
+                "+ str(max_output_frames) if max_output_frames > 0 else '')"
+            )
+            controls: tuple[Use | Section, ...] = (
+                (
+                    Section(
+                        "range",
+                        label="Frame range at selected FPS",
+                        rows=(Use("start_frame"), Use("frame_count")),
+                    ),
+                    Use("pick"),
+                )
+                if window
+                else (Use("pick"), Use("max_output_frames"))
+            )
+            return (
+                Note(
+                    "selection_hint",
+                    Formula(hint),
+                    unknown="Range at selected FPS" if window else "Pending",
+                ),
+                Section(
+                    "selection",
+                    label="Frame Selection",
+                    collapsed=not window,
+                    rows=(
+                        Use("fps"),
+                        *controls,
+                        Note(
+                            "selection_result",
+                            Formula(
+                                "(str(cut_frames) + ' -> ' "
+                                "if cut_frames != available_frames else '') "
+                                "+ (str(available_frames) + ' -> ' "
+                                "if available_frames != selected_frames else '') + "
+                                "(str(ceil(available_frames / pick.nth)) + ' -> ' "
+                                "if pick == 'every-nth' and ceil(available_frames / pick.nth) "
+                                "!= selected_frames and pick.nth > 1 else '') "
+                                "+ str(selected_frames) + ' frames'"
+                            ),
+                            unknown="Frame count unknown",
+                        ),
+                    ),
+                ),
             )
 
         fit_result = Note(
@@ -151,8 +217,8 @@ class LoadVideoPreview(Node):
                     f"('custom size' if {resized} else '') if fit_to == 'nothing' "
                     "else fit_to + ' / ' + ('pending' if not known(fitted_frame_count) "
                     "or not known(width(file)) or not known(height(file)) else "
-                    "('size + frames' if selected_frames != fitted_frame_count else 'size') "
-                    f"if {resized} else 'frames' if selected_frames != fitted_frame_count "
+                    "str(selected_frames) + ' -> ' + str(fitted_frame_count) + ' frames' "
+                    f"if selected_frames != fitted_frame_count else 'size' if {resized} "
                     "else 'unchanged')"
                 ),
                 unknown="Pending",
@@ -233,10 +299,14 @@ class LoadVideoPreview(Node):
                         {
                             "unfolded": True,
                             "compactPreset": "GetVideoFrames",
-                            "compactPresetOpenSections": ["frames.more"],
-                            "legacyChoiceOptions": {"frames": ["window"]},
+                            "compactPresetOpenSections": ["frames.selection", "frames.more"],
+                            "hiddenChoices": ["frames"],
+                            "restoreChoiceOptions": {
+                                "frames": {"window": ["frames.start_frame", "frames.frame_count"]}
+                            },
                             "sectionPresentation": {
                                 "trim": {"summaryNote": "range"},
+                                "frames.selection": {"summaryNote": "frames.selection_hint"},
                                 "frames.resize": {"summaryNote": "frames.fit_hint"},
                                 "frames.more": {
                                     "connectedPorts": True,
@@ -244,6 +314,7 @@ class LoadVideoPreview(Node):
                                 },
                             },
                             "prominentNote": "frames.result",
+                            "prominentOutput": "video",
                             "replacementChoices": {
                                 "dinkster.video.load_video": {"frames.fit_to": "frames.fit_to"},
                                 "dinkster.video.get_video_frames": {"frames.fit_to": "fit_to"},
@@ -265,7 +336,12 @@ class LoadVideoPreview(Node):
                 ),
                 Note(
                     "range",
-                    Formula("str(cut_frames) + ' frames'"),
+                    Formula(
+                        "str(cut_frames) + ' frames' if unit == 'frames' else "
+                        "fixed(cut_start, 2) + ' - ' + fixed(min(duration(file), "
+                        "cut_start + unit.duration) "
+                        "if unit.duration > 0 else duration(file), 2) + ' s'"
+                    ),
                     visible=Formula(
                         "unit.start_frame != 0 or unit.frame_count != 0 if unit == 'frames' "
                         "else unit.start_time != 0 or unit.duration != 0"
@@ -273,37 +349,28 @@ class LoadVideoPreview(Node):
                     unknown="Unknown range",
                 ),
                 Section("trim", label="Trim", collapsed=True, rows=trim_controls()),
+                Note(
+                    "disabled",
+                    "Saved frame edits are inactive.",
+                    visible=Formula("frames == 'off'"),
+                ),
+                Button(
+                    "restore",
+                    "restore frame and resize controls",
+                    (Set("frames", "on"),),
+                    visible=Formula("frames == 'off'"),
+                    tooltip="Apply the saved frame selection and resize settings.",
+                ),
                 Choice(
                     "frames",
                     label="Frame Selection",
-                    default="off",
+                    default="on",
                     shared=(*window_rows("file", edited=True), load_as),
                     options=(
                         # Saved whole-file graphs have no nested load_as selection.
                         Option("off", rows=outputs(whole=True)),
-                        Option(
-                            "on",
-                            rows=(
-                                Use("fps"),
-                                Use("pick"),
-                                Use("max_output_frames"),
-                                *adjustments,
-                            ),
-                        ),
-                        Option(
-                            "window",
-                            label="on with range",
-                            rows=(
-                                Use("fps"),
-                                Section(
-                                    "range",
-                                    label="Frame range at selected FPS",
-                                    rows=(Use("start_frame"), Use("frame_count")),
-                                ),
-                                Use("pick"),
-                                *adjustments,
-                            ),
-                        ),
+                        Option("on", rows=(*selection(window=False), *adjustments)),
+                        Option("window", rows=(*selection(window=True), *adjustments)),
                     ),
                 ),
                 Output(
