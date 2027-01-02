@@ -148,6 +148,10 @@ class SamplerCustom(Node):
                                 "add_noise",
                                 _BOOLEAN,
                                 default=True,
+                                tooltip=(
+                                    "On: add seeded noise before sampling. Off: continue from "
+                                    "the input latent without adding fresh initial noise."
+                                ),
                                 widget=BooleanWidget(label_on="on", label_off="off"),
                             ),
                         ),

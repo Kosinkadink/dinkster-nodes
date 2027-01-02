@@ -42,6 +42,10 @@ class InpaintModelConditioning(Node):
                         "noise_mask",
                         _BOOLEAN,
                         default=True,
+                        tooltip=(
+                            "On: restrict sampling to the masked area. Off: allow changes "
+                            "across the image. The inpaint model receives the mask either way."
+                        ),
                         widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
                     Output("positive", _CONDITIONING),
