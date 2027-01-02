@@ -962,7 +962,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-media"
-version = "0.0.2"
+version = "0.0.3"
 source = { editable = "packages/dinkster-nodes-media" }
 dependencies = [
     { name = "av" },
@@ -1005,7 +1005,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-model-families"
-version = "0.0.2"
+version = "0.0.3"
 source = { editable = "packages/dinkster-nodes-model-families" }
 dependencies = [
     { name = "av" },
