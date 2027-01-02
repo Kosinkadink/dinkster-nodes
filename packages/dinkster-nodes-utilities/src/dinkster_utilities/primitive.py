@@ -296,16 +296,24 @@ class Mount(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         mount_type = TypeExpr.concrete(MOUNT_TYPE)
-        return NodeSchema(
+        value = Input("value", mount_type, required=False, default=None, widget=MountWidget())
+        output = Output("mount", mount_type)
+        schema = NodeSchema(
             node_type="dinkster.utilities.mount",
             display_name="Mount",
             category="utilities/primitive",
             search_terms=("output mount", "save destination"),
-            body=(
-                Input("value", mount_type, required=False, default=None, widget=MountWidget()),
-                Output("mount", mount_type),
-            ),
+            body=(value, output),
         )
+        # Older v1 hosts accept only scalar and choice known values. Keep the
+        # same executable node there without the editor identity declaration.
+        known = replace(output, known_value=OutputKnownValue(value.id))
+        try:
+            return replace(schema, body=(value, known))
+        except ValueError as error:
+            if "known value must reference" not in str(error):
+                raise
+            return schema
 
     @classmethod
     def execute(cls, *, value: str | None = None) -> Mapping[str, object]:

@@ -794,7 +794,7 @@ wheels = [
 [[package]]
 name = "dinkster"
 version = "0.0.28"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?rev=0588d0dab53300fc68c4529e13add9bc71c16eaa#0588d0dab53300fc68c4529e13add9bc71c16eaa" }
+source = { git = "https://github.com/Kosinkadink/Dinkster.git?rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8#ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" }
 dependencies = [
     { name = "aiohttp" },
     { name = "blake3" },
@@ -846,7 +846,7 @@ numba = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numba", marker = "extra == 'numba'", specifier = ">=0.67" },
@@ -874,7 +874,7 @@ wheels = [
 [[package]]
 name = "dinkster-api"
 version = "0.0.28"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa#0588d0dab53300fc68c4529e13add9bc71c16eaa" }
+source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8#ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
@@ -911,7 +911,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "comfy-kitchen" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference", specifier = ">=0.1.22" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numpy", specifier = ">=1.26" },
@@ -924,7 +924,7 @@ requires-dist = [
 [[package]]
 name = "dinkster-engine"
 version = "0.0.28"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa#0588d0dab53300fc68c4529e13add9bc71c16eaa" }
+source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8#ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" }
 dependencies = [
     { name = "dinkster-api" },
 ]
@@ -987,7 +987,7 @@ dependencies = [
 requires-dist = [
     { name = "av", specifier = ">=18.1,<18.2" },
     { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "kornia" },
@@ -1023,7 +1023,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "einops" },
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },
 ]
@@ -1081,9 +1081,9 @@ native-worker = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "dinkster", extras = ["inference"], git = "https://github.com/Kosinkadink/Dinkster.git?rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
-    { name = "dinkster-engine", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
-    { name = "dinkster-supervisor", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster", extras = ["inference"], git = "https://github.com/Kosinkadink/Dinkster.git?rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
+    { name = "dinkster-engine", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
+    { name = "dinkster-supervisor", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "hypothesis", specifier = ">=6" },
     { name = "numba", specifier = ">=0.67" },
     { name = "pyright", specifier = ">=1.1.390" },
@@ -1096,7 +1096,7 @@ dev = [
     { name = "scipy-stubs", specifier = ">=1.18.1.0" },
     { name = "tomli-w", specifier = "==1.2.0" },
 ]
-native-worker = [{ name = "dinkster", git = "https://github.com/Kosinkadink/Dinkster.git?rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" }]
+native-worker = [{ name = "dinkster", git = "https://github.com/Kosinkadink/Dinkster.git?rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" }]
 
 [[package]]
 name = "dinkster-nvidia-rtx"
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "nvidia-vfx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl" },
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=10" },
@@ -1173,7 +1173,7 @@ requires-dist = [
 [[package]]
 name = "dinkster-supervisor"
 version = "0.0.29"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa#0588d0dab53300fc68c4529e13add9bc71c16eaa" }
+source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8#ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
@@ -1209,7 +1209,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-utilities"
-version = "0.0.29"
+version = "0.0.30"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "simpleeval", specifier = "==1.0.8" },
 ]
@@ -1245,7 +1245,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=0588d0dab53300fc68c4529e13add9bc71c16eaa" },
+    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=ef2fab4fda9e79190d80cae8f4a47cc3dbdd3db8" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numpy", specifier = ">=1.26" },
