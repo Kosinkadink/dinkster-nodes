@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -203,6 +204,8 @@ class ImageQuantize(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         palette_type = TypeExpr.list_of(TypeExpr.concrete(COLOR_TYPE))
+        supplied = Formula("linked(palette)")
+        reason = "Disconnect the palette to learn colors from this image."
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.image.image_quantize",
@@ -219,11 +222,17 @@ class ImageQuantize(Node):
                             "scope settings. Keep the image's alpha."
                         ),
                     ),
-                    _number("colors", _INT, 256, 1, 256, 1),
+                    replace(
+                        _number("colors", _INT, 256, 1, 256, 1),
+                        disabled=supplied,
+                        disabled_reason=reason,
+                    ),
                     Input(
                         "method",
                         _COMBO,
                         default="Pillow",
+                        disabled=supplied,
+                        disabled_reason=reason,
                         widget=ComboWidget(options=("Pillow", "K-means")),
                         tooltip=(
                             "Pillow splits the color range. K-means repeatedly refines "
@@ -234,6 +243,8 @@ class ImageQuantize(Node):
                         "scope",
                         _COMBO,
                         default="per image",
+                        disabled=supplied,
+                        disabled_reason=reason,
                         widget=ComboWidget(options=("per image", "shared")),
                         tooltip=(
                             "Learn separately for each image or share one palette across "
