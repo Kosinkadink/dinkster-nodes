@@ -32,6 +32,7 @@ from tools.upstream_node_publications import publication_records, publication_re
 REPOSITORY = "Kosinkadink/dinkster-nodes"
 LABEL = "upstream-node-intake"
 STATE = re.compile(r"<!-- upstream-node-intake: ([0-9a-f]{40}) -->")
+PAGED = "<!-- intake-report-pages -->"
 
 
 class ProposalRefused(ValueError):
@@ -407,13 +408,17 @@ def append_report(previous: str, generated: str, upstream: str, url: str) -> str
     """Retain reports and human edits verbatim, including legacy unbounded bodies."""
     marker = "\n<!-- intake-report-end -->"
     point = f"https://github.com/Comfy-Org/ComfyUI/commit/{upstream}"
-    if point in previous:
-        body = previous
-    elif marker in previous:
-        reports, notes = previous.split(marker, 1)
-        body = reports + "\n\n" + generated + marker + notes
-    else:
-        body = previous + "\n\n" + generated + marker
+    if point in previous or PAGED in previous:
+        return previous
+    reports, _, notes = previous.partition(marker)
+    body = reports + "\n\n" + generated + marker + notes
+    if len(body.encode()) > 60_000:
+        body = (
+            reports
+            + f"\n\n{PAGED}\nFurther arrival reports are in the comments below."
+            + marker
+            + notes
+        )
     if len(body.encode("utf-8")) > 60_000:
         raise ProposalRefused(
             f"{url} at report preparation: accumulated proposal report needs review; "
@@ -421,6 +426,19 @@ def append_report(previous: str, generated: str, upstream: str, url: str) -> str
             "Next action: preserve and shorten the accumulated report before retrying intake."
         )
     return body
+
+
+def report_pages(number: int, upstream: str) -> set[str]:
+    pages = gh(
+        "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/issues/{number}/comments?per_page=100"
+    )
+    return {
+        comment["body"].split("\n", 1)[0]
+        for page in pages
+        for comment in page
+        if comment["user"]["login"] == "github-actions[bot]"
+        and comment["body"].startswith(f"<!-- pack-arrivals: {upstream} ")
+    }
 
 
 def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
@@ -455,7 +473,17 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
         and item["base"]["ref"] == "main"
     ]
     point = f"https://github.com/Comfy-Org/ComfyUI/commit/{result['upstream']}"
-    decided = [item for item in inventory if item["headRefName"] == branch or point in item["body"]]
+    decided = [
+        item
+        for item in inventory
+        if item["headRefName"] == branch
+        or point in item["body"]
+        or (
+            item["state"] != "OPEN"
+            and PAGED in item["body"]
+            and report_pages(item["number"], result["upstream"])
+        )
+    ]
     for item in decided:
         if "<!-- upstream-node-intake -->" not in item["body"]:
             raise ProposalRefused(
@@ -504,10 +532,13 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
             parent = git(root, "rev-parse", "origin/main").strip()
     changes = changed_files(root, parent, rows, result["upstream"], result["prerequisites"])
     generated = report({**result, "nodes": rows, "removed": []})
-    body = "Refs Kosinkadink/comfy-vibe-station#903\n<!-- upstream-node-intake -->\n\n"
-    body += generated
-    if pulls:
-        append_report(current["body"], generated, result["upstream"], pull["url"])
+    initial = "Refs Kosinkadink/comfy-vibe-station#903\n<!-- upstream-node-intake -->"
+    body = append_report(
+        current["body"] if pulls else initial,
+        generated,
+        result["upstream"],
+        pull["url"] if pulls else branch,
+    )
     base_tree = git(root, "rev-parse", parent + "^{tree}").strip()
     tree = api(
         "git/trees",
@@ -567,10 +598,21 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
                 "head": branch,
                 "base": "main",
                 "draft": True,
-                "body": body + "\n<!-- intake-report-end -->",
+                "body": body,
             },
         )
         number, url = created["number"], created["html_url"]
+    if PAGED in body and point not in body:
+        previous = report_pages(number, result["upstream"])
+        for offset in range(0, len(rows), 60):
+            marker = f"<!-- pack-arrivals: {result['upstream']} {offset} -->"
+            if marker in previous:
+                continue
+            part = report({**result, "nodes": rows[offset : offset + 60], "removed": []})
+            comment = marker + "\n" + part
+            if len(comment.encode()) > 60_000:
+                raise ProposalRefused(f"{url}: arrival page exceeds the GitHub comment limit")
+            api(f"issues/{number}/comments", {"body": comment})
     if any(not row["mechanical"] for row in rows) and not parked:
         api(f"issues/{number}/labels", {"labels": ["parked"]})
     return url
