@@ -150,12 +150,6 @@
     "dinkster.video.frame_interpolation_model_loader": {
       "displayName": "Load Frame Interpolation Model"
     },
-    "dinkster.video.get_video_frames": {
-      "displayName": "Get Video Frames"
-    },
-    "dinkster.video.load_video": {
-      "displayName": "Load Video"
-    },
     "dinkster.video.load_video_preview": {
       "displayName": "Load Video"
     },
@@ -406,13 +400,6 @@
     ],
     "dinkster.video.frame_interpolation_model_loader": [
       "FrameInterpolationModelLoader"
-    ],
-    "dinkster.video.get_video_frames": [
-      "GetVideoComponents",
-      "SampleVideoFrame"
-    ],
-    "dinkster.video.load_video": [
-      "LoadVideo"
     ],
     "dinkster.video.optical_flow_loader": [
       "OpticalFlowLoader"

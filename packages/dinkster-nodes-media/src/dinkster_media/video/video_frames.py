@@ -14,15 +14,11 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     Choice,
     ComboWidget,
-    CustomWidgetDescriptor,
-    Editor,
     Formula,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
-    Node,
-    NodeSchema,
     NumberChain,
     NumberWidget,
     Option,
@@ -34,7 +30,6 @@ from dinkster_api.v1 import (
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
-    Section,
     Set,
     TypeExpr,
     Use,
@@ -67,7 +62,7 @@ FIT_RULES = {
 }
 
 
-def fit_rows(*, edited: bool) -> tuple[Choice, ...]:
+def fit_rows() -> tuple[Choice, ...]:
     rows = (
         Input(
             "size_multiple",
@@ -98,7 +93,7 @@ def fit_rows(*, edited: bool) -> tuple[Choice, ...]:
     return (
         Choice(
             "fit_to",
-            label="model fit" if edited else "fit to",
+            label="model fit",
             default="nothing",
             tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
             on_edit=tuple(
@@ -174,9 +169,7 @@ def fitted_size(source: str) -> tuple[str, str]:
     return fitted_width, fitted_height
 
 
-def window_rows(
-    source: str, *, edited: bool = False
-) -> tuple[Section | Input | Choice | Editor, ...]:
+def window_rows(source: str) -> tuple[Input | Choice, ...]:
     fitted_width, fitted_height = fitted_size(source)
     window = (
         Input(
@@ -234,23 +227,17 @@ def window_rows(
                 ),
             ),
         ),
-        *(
-            (
-                Input(
-                    "max_output_frames",
-                    _INT,
-                    label="max output frames",
-                    tooltip=(
-                        "Limit how many frames to keep after trimming. Random and evenly spaced "
-                        "still sample across the full trim. Use 0 for no limit."
-                    ),
-                    default=0,
-                    required=False,
-                    widget=NumberWidget(min=0, step=1, special={0: "unlimited"}),
-                ),
-            )
-            if edited
-            else ()
+        Input(
+            "max_output_frames",
+            _INT,
+            label="max output frames",
+            tooltip=(
+                "Limit how many frames to keep after trimming. Random and evenly spaced "
+                "still sample across the full trim. Use 0 for no limit."
+            ),
+            default=0,
+            required=False,
+            widget=NumberWidget(min=0, step=1, special={0: "unlimited"}),
         ),
         Input(
             "fps",
@@ -259,13 +246,9 @@ def window_rows(
             tooltip="Resample before picking frames. Use 0 to keep the source frame rate.",
             # Match a wired edit: a positive rate requests timestamp
             # resampling even when it equals the file's nominal rate.
-            automatic=Formula(
-                f"fps({source}) if frames == 'window' else 0" if edited else f"fps({source})"
-            ),
+            automatic=Formula(f"fps({source}) if frames == 'window' else 0"),
             automatic_fallback_safe=True,
-            widget=NumberWidget(min=0.0, max=1000.0, step=0.01, special={0: "source"})
-            if edited
-            else NumberWidget(min=0.0, max=1000.0, step=0.01),
+            widget=NumberWidget(min=0.0, max=1000.0, step=0.01, special={0: "source"}),
         ),
         *(
             Input(
@@ -289,12 +272,9 @@ def window_rows(
         ),
     )
     return (
-        *(
-            window + selection
-            if edited
-            else (Section("window", label="Window", rows=window + selection),)
-        ),
-        *fit_rows(edited=edited),
+        *window,
+        *selection,
+        *fit_rows(),
         Input(
             "method",
             TypeExpr.concrete(CORE_COMBO),
@@ -307,33 +287,13 @@ def window_rows(
             ),
             disabled_reason="The picture size is unchanged.",
         ),
-        *(
-            (
-                Editor(
-                    "picture",
-                    CustomWidgetDescriptor(
-                        "VIDEO_FRAMES",
-                        params=FRAME_PARAMS,
-                        reads={
-                            "video": source,
-                            **{
-                                name: name
-                                for name in ("start_frame", "frame_count", *SELECTION_FIELDS)
-                            },
-                        },
-                    ),
-                ),
-            )
-            if not edited
-            else ()
-        ),
     )
 
 
-def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> dict[str, Formula]:
-    count = "cut_frames" if edited else f"frames({source})"
-    whole_rate = f"fps({source}) if frames == 'off' else " if edited else ""
-    whole_count = f"{count} if frames == 'off' else " if edited else ""
+def frame_estimates(source: str, prefix: str) -> dict[str, Formula]:
+    count = "cut_frames"
+    whole_rate = f"fps({source}) if frames == 'off' else "
+    whole_count = f"{count} if frames == 'off' else "
     rate = f"({prefix}fps if {prefix}fps > 0 else fps({source}))"
     window = (
         f"(min(available_frames, {prefix}frame_count) "
@@ -355,17 +315,16 @@ def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> d
         f"if {prefix}frame_count > 0 else "
         f"min(available_frames, {prefix}pick.count)"
     )
-    if edited:
-        window = f"({window} if frames == 'window' else available_frames)"
-        remaining = f"{remaining} if frames == 'window' else ceil({count} * {rate} / fps({source}))"
-        limit = f"{prefix}max_output_frames"
-        selected = (
-            f"({selected}) if frames == 'window' else "
-            f"min({limit} if {limit} > 0 else available_frames, "
-            f"available_frames if {prefix}pick == 'every-frame' else "
-            f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
-            f"min(available_frames, {prefix}pick.count))"
-        )
+    window = f"({window} if frames == 'window' else available_frames)"
+    remaining = f"{remaining} if frames == 'window' else ceil({count} * {rate} / fps({source}))"
+    limit = f"{prefix}max_output_frames"
+    selected = (
+        f"({selected}) if frames == 'window' else "
+        f"min({limit} if {limit} > 0 else available_frames, "
+        f"available_frames if {prefix}pick == 'every-frame' else "
+        f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
+        f"min(available_frames, {prefix}pick.count))"
+    )
     step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
     multiple = f"{prefix}fit_to.size_multiple"
     for name, (size, rule_step, rule_extra) in reversed(FIT_RULES.items()):
@@ -389,11 +348,11 @@ def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> d
     }
 
 
-def frame_outputs(*, edited: bool = False) -> tuple[Choice | Output, ...]:
+def frame_outputs() -> tuple[Choice | Output, ...]:
     return (
         Choice(
             "load_as",
-            label="output format" if edited else "as",
+            label="output format",
             default="images",
             options=(
                 Option("images"),
@@ -411,7 +370,7 @@ def frame_outputs(*, edited: bool = False) -> tuple[Choice | Output, ...]:
             "images",
             TypeExpr.concrete(IMAGE_TYPE),
             optional=True,
-            visible=Formula("load_as != 'latent'" if edited else "load_as == 'images'"),
+            visible=Formula("load_as != 'latent'"),
             preserve_precision=False,
         ),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),
@@ -551,226 +510,155 @@ def window_outputs(
     return result
 
 
-class GetVideoFrames(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.video.get_video_frames",
-            display_name="Get Video Frames",
-            search_visibility="hidden",
-            category="video",
-            derived=frame_estimates("video"),
-            search_terms=("video to images", "GetVideoComponents", "SampleVideoFrame"),
-            body=(
-                Input("video", _VIDEO),
-                *window_rows("video"),
-                Output("video", _VIDEO, preview=True),
-                *frame_outputs(),
+LOADER = "dinkster.video.load_video_preview"
+FRAME_PRESET = {
+    "unit": "time",
+    "frames": "on",
+    "frames.pick": "every-frame",
+    "frames.fit_to": "nothing",
+    "frames.load_as": "images",
+}
+FRAME_RULES = (
+    ReplacementRule(
+        from_type="GetVideoComponents",
+        source_body=(
+            Input("video", _VIDEO),
+            Output("images", TypeExpr.concrete(IMAGE_TYPE)),
+            Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
+            Output("fps", _FLOAT),
+            Output("bit_depth", TypeExpr.concrete(CORE_COMBO)),
+            Output("color_space", TypeExpr.concrete(CORE_COMBO)),
+        ),
+        cases=(
+            ReplacementCase.build(
+                LOADER,
+                nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
+                slot_variants=FRAME_PRESET,
+                inputs={"file": MappingSource.copy("video")},
+                links=(ReplacementLink("video", "info:video"),),
+                outputs={
+                    **{"frames." + name: name for name in ("images", "audio", "fps")},
+                    "info:bit_depth": "bit_depth",
+                    "info:color_space": "color_space",
+                },
             ),
-            replacements=(
-                ReplacementRule(
-                    from_type="GetVideoComponents",
-                    source_body=(
-                        Input("video", _VIDEO),
-                        Output("images", TypeExpr.concrete(IMAGE_TYPE)),
-                        Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
-                        Output("fps", _FLOAT),
-                        Output("bit_depth", TypeExpr.concrete(CORE_COMBO)),
-                        Output("color_space", TypeExpr.concrete(CORE_COMBO)),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            "dinkster.video.get_video_frames",
-                            nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
-                            slot_variants={
-                                "pick": "every-frame",
-                                "fit_to": "nothing",
-                                "load_as": "images",
-                            },
-                            inputs={"video": MappingSource.copy("video")},
-                            links=(ReplacementLink("video", "info:video"),),
-                            outputs={
-                                **{name: name for name in ("images", "audio", "fps")},
-                                "info:bit_depth": "bit_depth",
-                                "info:color_space": "color_space",
-                            },
-                        ),
-                    ),
-                ),
-                ReplacementRule(
-                    from_type="VideoFrameSample",
-                    source_body=(
-                        Input("video", _VIDEO),
-                        Input("num_frames", _INT, default=16, widget=NumberWidget(min=1, max=9999)),
-                        Input(
-                            "strategy",
-                            TypeExpr.concrete(CORE_COMBO),
-                            default="uniform",
-                            widget=ComboWidget(options=("uniform", "head", "tail", "random")),
-                        ),
-                        Input(
-                            "seed",
-                            _INT,
-                            default=0,
-                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
-                        ),
-                        Output("video", _VIDEO),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            "dinkster.video.get_video_frames",
-                            when=ReplacementPredicate.value_equals("strategy", "head"),
-                            slot_variants={
-                                "pick": "every-frame",
-                                "fit_to": "nothing",
-                                "load_as": "images",
-                            },
-                            inputs={
-                                "video": MappingSource.copy("video"),
-                                "frame_count": MappingSource.copy("num_frames"),
-                            },
-                            outputs={"video": "video"},
-                        ),
-                        *(
-                            ReplacementCase.build(
-                                "dinkster.video.get_video_frames",
-                                when=ReplacementPredicate.all_of(
-                                    ReplacementPredicate.value_equals("strategy", "tail"),
-                                    ReplacementPredicate.input_connected("num_frames"),
-                                )
-                                if wired
-                                else ReplacementPredicate.value_equals("strategy", "tail"),
-                                slot_variants={
-                                    "pick": "every-frame",
-                                    "fit_to": "nothing",
-                                    "load_as": "images",
-                                    "window:pick": "every-frame",
-                                    "window:fit_to": "nothing",
-                                    "window:load_as": "images",
-                                },
-                                nodes={
-                                    "window": ReplacementNode.build(
-                                        "dinkster.video.get_video_frames"
-                                    ),
-                                    "start": ReplacementNode.build(
-                                        "dinkster.utilities.math_expression"
-                                    ),
-                                    **(
-                                        {}
-                                        if wired
-                                        else {
-                                            "count": ReplacementNode.build(
-                                                "dinkster.utilities.primitive_int"
-                                            )
-                                        }
-                                    ),
-                                },
-                                inputs={
-                                    "video": MappingSource.copy("video"),
-                                    "start:expression": MappingSource.constant("max(0, a - b)"),
-                                    **(
-                                        {}
-                                        if wired
-                                        else {"count:value": MappingSource.from_value("num_frames")}
-                                    ),
-                                },
-                                input_families={
-                                    "start:values": InputFamilyMapping.from_members(
-                                        InputFamilyMember.build("a", inputs={}),
-                                        InputFamilyMember.build(
-                                            "b",
-                                            inputs={"value": MappingSource.link("num_frames")}
-                                            if wired
-                                            else {},
-                                        ),
-                                    )
-                                },
-                                links=(
-                                    ReplacementLink("video", "window:video"),
-                                    ReplacementLink("frame_count", "start:values.a"),
-                                    ReplacementLink("start:INT", "window:start_frame"),
-                                    *(
-                                        ()
-                                        if wired
-                                        else (ReplacementLink("count:INT", "start:values.b"),)
-                                    ),
-                                ),
-                                outputs={"window:video": "video"},
-                            )
-                            for wired in (True, False)
-                        ),
-                        *(
-                            ReplacementCase.build(
-                                "dinkster.video.get_video_frames",
-                                when=ReplacementPredicate.value_equals("strategy", "random")
-                                if strategy == "random"
-                                else None,
-                                slot_variants={
-                                    "pick": "every-frame",
-                                    "fit_to": "nothing",
-                                    "load_as": "images",
-                                    "window:pick": strategy,
-                                    "window:fit_to": "nothing",
-                                    "window:load_as": "images",
-                                },
-                                nodes={
-                                    "window": ReplacementNode.build(
-                                        "dinkster.video.get_video_frames"
-                                    ),
-                                    "assembled": ReplacementNode.build(
-                                        "dinkster.video.create_video"
-                                    ),
-                                },
-                                inputs={
-                                    "video": MappingSource.copy("video"),
-                                    "window:pick.count": MappingSource.copy("num_frames"),
-                                    **(
-                                        {"window:pick.seed": MappingSource.copy("seed")}
-                                        if strategy == "random"
-                                        else {}
-                                    ),
-                                },
-                                links=(
-                                    ReplacementLink("video", "window:video"),
-                                    ReplacementLink("window:images", "assembled:images"),
-                                    ReplacementLink("fps", "assembled:fps"),
-                                ),
-                                outputs={"assembled:video": "video"},
-                            )
-                            for strategy in ("random", "evenly-spaced")
-                        ),
-                    ),
-                    migration=ReplacementMigration(("num_frames", "strategy", "seed")),
-                ),
+        ),
+    ),
+    ReplacementRule(
+        from_type="VideoFrameSample",
+        source_body=(
+            Input("video", _VIDEO),
+            Input("num_frames", _INT, default=16, widget=NumberWidget(min=1, max=9999)),
+            Input(
+                "strategy",
+                TypeExpr.concrete(CORE_COMBO),
+                default="uniform",
+                widget=ComboWidget(options=("uniform", "head", "tail", "random")),
             ),
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        video: object,
-        start_frame: int = 0,
-        frame_count: int = 0,
-        pick: Record | None = None,
-        fps: float = 0.0,
-        width: int = 0,
-        height: int = 0,
-        fit_to: Record | None = None,
-        method: str = "lanczos",
-        load_as: Record | None = None,
-    ) -> Mapping[str, object]:
-        return cls.outputs(
-            **window_outputs(
-                video,
-                start_frame=start_frame,
-                frame_count=frame_count,
-                pick=pick,
-                fps=fps,
-                width=width,
-                height=height,
-                fit_to=fit_to,
-                method=method,
-                load_as=load_as,
-            )
-        )
+            Input(
+                "seed",
+                _INT,
+                default=0,
+                widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+            ),
+            Output("video", _VIDEO),
+        ),
+        cases=(
+            ReplacementCase.build(
+                LOADER,
+                when=ReplacementPredicate.value_equals("strategy", "head"),
+                slot_variants=FRAME_PRESET,
+                inputs={
+                    "file": MappingSource.copy("video"),
+                    "frames.max_output_frames": MappingSource.copy("num_frames"),
+                },
+                outputs={"video": "video"},
+            ),
+            *(
+                ReplacementCase.build(
+                    LOADER,
+                    when=ReplacementPredicate.all_of(
+                        ReplacementPredicate.value_equals("strategy", "tail"),
+                        ReplacementPredicate.input_connected("num_frames"),
+                    )
+                    if wired
+                    else ReplacementPredicate.value_equals("strategy", "tail"),
+                    slot_variants={
+                        **FRAME_PRESET,
+                        **{"window:" + key: value for key, value in FRAME_PRESET.items()},
+                        "window:frames": "window",
+                    },
+                    nodes={
+                        "window": ReplacementNode.build(LOADER),
+                        "start": ReplacementNode.build("dinkster.utilities.math_expression"),
+                        **(
+                            {}
+                            if wired
+                            else {
+                                "count": ReplacementNode.build("dinkster.utilities.primitive_int")
+                            }
+                        ),
+                    },
+                    inputs={
+                        "file": MappingSource.copy("video"),
+                        "start:expression": MappingSource.constant("max(0, a - b)"),
+                        **(
+                            {} if wired else {"count:value": MappingSource.from_value("num_frames")}
+                        ),
+                    },
+                    input_families={
+                        "start:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build("a", inputs={}),
+                            InputFamilyMember.build(
+                                "b",
+                                inputs={"value": MappingSource.link("num_frames")} if wired else {},
+                            ),
+                        )
+                    },
+                    links=(
+                        ReplacementLink("video", "window:file"),
+                        ReplacementLink("frames.frame_count", "start:values.a"),
+                        ReplacementLink("start:INT", "window:frames.start_frame"),
+                        *(() if wired else (ReplacementLink("count:INT", "start:values.b"),)),
+                    ),
+                    outputs={"window:video": "video"},
+                )
+                for wired in (True, False)
+            ),
+            *(
+                ReplacementCase.build(
+                    LOADER,
+                    when=ReplacementPredicate.value_equals("strategy", "random")
+                    if strategy == "random"
+                    else None,
+                    slot_variants={
+                        **FRAME_PRESET,
+                        **{"window:" + key: value for key, value in FRAME_PRESET.items()},
+                        "window:frames.pick": strategy,
+                    },
+                    nodes={
+                        "window": ReplacementNode.build(LOADER),
+                        "assembled": ReplacementNode.build("dinkster.video.create_video"),
+                    },
+                    inputs={
+                        "file": MappingSource.copy("video"),
+                        "window:frames.pick.count": MappingSource.copy("num_frames"),
+                        **(
+                            {"window:frames.pick.seed": MappingSource.copy("seed")}
+                            if strategy == "random"
+                            else {}
+                        ),
+                    },
+                    links=(
+                        ReplacementLink("video", "window:file"),
+                        ReplacementLink("window:frames.images", "assembled:images"),
+                        ReplacementLink("frames.fps", "assembled:fps"),
+                    ),
+                    outputs={"assembled:video": "video"},
+                )
+                for strategy in ("random", "evenly-spaced")
+            ),
+        ),
+        migration=ReplacementMigration(("num_frames", "strategy", "seed")),
+    ),
+)

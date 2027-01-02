@@ -706,21 +706,24 @@ def test_subprocess_official_pack_values_through_jobs(
                     uploaded = await response.json()
                     nodes = {
                         "source": GraphNode(
-                            "dinkster.video.load_video",
+                            "dinkster.video.load_video_preview",
                             {"file": TypedLiteral("ASSET", {"digest": uploaded["digest"]})},
-                            slot_variants={"frames": "off"},
+                            slot_variants={"unit": "time", "frames": "off"},
                         ),
                         "frames": GraphNode(
-                            "dinkster.video.get_video_frames",
-                            {"video": Link("source", "video")},
+                            "dinkster.video.load_video_preview",
+                            {"file": Link("source", "video")},
                             slot_variants={
-                                "pick": "every-frame",
-                                "fit_to": "nothing",
-                                "load_as": "images",
+                                "unit": "time",
+                                "frames": "on",
+                                "frames.pick": "every-frame",
+                                "frames.fit_to": "nothing",
+                                "frames.load_as": "images",
                             },
                         ),
                         "list": GraphNode(
-                            "dinkster.utilities.make_list", {"items.0": Link("frames", "images")}
+                            "dinkster.utilities.make_list",
+                            {"items.0": Link("frames", "frames.images")},
                         ),
                         "select": GraphNode(
                             "dinkster.utilities.list_element",
@@ -756,7 +759,7 @@ def test_subprocess_official_pack_values_through_jobs(
                             "clientId": "cross-pack",
                             "jobId": source,
                             "nodeId": "frames",
-                            "outputId": "images",
+                            "outputId": "frames.images",
                             "rendition": "png",
                         },
                     )

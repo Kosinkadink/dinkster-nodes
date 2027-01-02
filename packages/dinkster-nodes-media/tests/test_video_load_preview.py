@@ -11,7 +11,7 @@ from dinkster_api.v1 import (
     image_input,
 )
 from dinkster_media.video.video_edits import TrimVideo
-from dinkster_media.video.video_frames import GetVideoFrames
+from dinkster_media.video.video_frames import window_outputs
 from dinkster_media.video.video_load_preview import LoadVideoPreview
 from dinkster_schema.automatic import work_out_automatic
 from dinkster_schema.execution import use_needed_outputs
@@ -67,7 +67,7 @@ def test_load_video_samples_the_cut_and_preserves_the_source_size(
     unit = Record("frames", {"start_frame": 2, "frame_count": 6})
     pick = Record("every-nth", {"nth": 3})
     trimmed = TrimVideo.execute(video=source, unit=unit)["video"]
-    expected = GetVideoFrames.execute(video=trimmed, pick=pick)
+    expected = window_outputs(video=trimmed, pick=pick)
     result = LoadVideoPreview.execute(
         file=source,
         unit=unit,

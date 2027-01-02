@@ -776,7 +776,7 @@ def test_save_video_and_create_video_stream_edited_images(
         video_from_source,
     )
     from dinkster_media.video.video_components import CreateVideo
-    from dinkster_media.video.video_frames import GetVideoFrames
+    from dinkster_media.video.video_frames import window_outputs
 
     snapshot = tmp_path / "mounts.json"
     snapshot.write_text(
@@ -789,7 +789,7 @@ def test_save_video_and_create_video_stream_edited_images(
     )
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
 
-    # Keep frames file-backed through GetVideoFrames -> edits -> SaveVideo.
+    # Keep frames file-backed through frame selection -> edits -> SaveVideo.
     y = np.arange(32, dtype=np.uint16)[:, None]
     x = np.arange(48, dtype=np.uint16)[None, :]
     src_frames = np.empty((6, 32, 48, 3), dtype=np.uint8)
@@ -809,7 +809,7 @@ def test_save_video_and_create_video_stream_edited_images(
         for pkt in stream.encode(None):
             out.mux(pkt)
 
-    extracted = GetVideoFrames.execute(video=video_from_source(buf.getvalue()))
+    extracted = window_outputs(video=video_from_source(buf.getvalue()))
     edited = extracted["images"]
     assert isinstance(edited, EditedImage)
     assert edited.source_kind == "video"

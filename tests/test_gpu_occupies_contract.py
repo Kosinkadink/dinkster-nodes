@@ -42,7 +42,7 @@ EXPECTED_GPU_NODE_TYPES = {
 }
 
 EXPECTED_NON_GPU_NODE_TYPES = {
-    "dinkster.video.load_video",
+    "dinkster.video.load_video_preview",
     "dinkster.video.save_video",
     "dinkster.image.load",
     "dinkster.image.save",

@@ -19,8 +19,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     video_from_source,
 )
-from dinkster_media.video.video_frames import GetVideoFrames, fit_rows
-from dinkster_media.video.video_load import LoadVideo
+from dinkster_media.video.video_frames import fit_rows, window_outputs
+from dinkster_media.video.video_load_preview import LoadVideoPreview
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.formula import FormulaScope, FormulaValues, parse_formula
 from dinkster_schema.reporting import use_reporter
@@ -39,7 +39,7 @@ def test_custom_fit_starts_from_the_last_named_rule() -> None:
     ):
         values: dict[str, object] = {"fit_to": "custom", **dict(zip(fields, edited, strict=True))}
         before = FormulaValues(values={"fit_to": previous})
-        for step in fit_rows(edited=True)[0].on_edit:
+        for step in fit_rows()[0].on_edit:
             assert isinstance(step, Set) and isinstance(step.value, Formula)
             values[step.field] = parse_formula(step.value.text, scope).evaluate(
                 FormulaValues(values=values, previous=before)
@@ -57,12 +57,12 @@ def test_fit_rule_follows_selection_and_trims_the_end() -> None:
         np.arange(50, dtype=np.uint8)[:, None, None, None] * 4, (50, 20, 28, 3)
     ).copy()
     source = assemble_video(images, fps=10)
-    result = GetVideoFrames.execute(video=source, fit_to=Record("Wan", {}))
+    result = window_outputs(video=source, fit_to=Record("Wan", {}))
     assert result["images"].shape == (49, 24, 32, 3)
     np.testing.assert_array_equal(
         image_input(result["images"]), _lanczos(images[:49, :, 1:-1], 32, 24)
     )
-    selected = GetVideoFrames.execute(
+    selected = window_outputs(
         video=source,
         start_frame=2,
         frame_count=12,
@@ -75,7 +75,7 @@ def test_fit_rule_follows_selection_and_trims_the_end() -> None:
     )
     assert selected["frame_count"] == 8
     with pytest.raises(ValueError, match=r"^The video has too few frames for this rule\.$"):
-        GetVideoFrames.execute(video=source, frame_count=4, fit_to=Record("MiniMax H3", {}))
+        window_outputs(video=source, frame_count=4, fit_to=Record("MiniMax H3", {}))
 
 
 def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
@@ -91,15 +91,15 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
         (Record("evenly-spaced", {"count": 1}), [5], 1.0),
         (Record("random", {"count": 3, "seed": 5}), [4, 6, 7], 3.0),
     ):
-        result = GetVideoFrames.execute(video=source, start_frame=2, frame_count=6, pick=pick)
+        result = window_outputs(video=source, start_frame=2, frame_count=6, pick=pick)
         np.testing.assert_array_equal(result["images"], images[indices])
         np.testing.assert_array_equal(disassemble_video(result["video"])["images"], images[indices])
         assert (result["frame_count"], result["fps"]) == (len(indices), rate)
-    result = GetVideoFrames.execute(
+    result = window_outputs(
         video=source, start_frame=1, frame_count=3, pick=Record("every-nth", {"nth": 2})
     )
     np.testing.assert_array_equal(result["images"], images[[1, 3, 5]])
-    result = GetVideoFrames.execute(
+    result = window_outputs(
         video=source, start_frame=1, frame_count=3, pick=Record("every-nth", {"nth": 2}), fps=3
     )
     np.testing.assert_array_equal(result["images"], images[[2, 6, 10]])
@@ -107,15 +107,15 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
         np.arange(10, dtype=np.uint8)[None, None, :, None] * 20, (1, 8, 10, 3)
     ).copy()
     sized_source = assemble_video(picture, fps=6)
-    cropped = GetVideoFrames.execute(video=sized_source, width=6, height=8)
+    cropped = window_outputs(video=sized_source, width=6, height=8)
     np.testing.assert_array_equal(image_input(cropped["images"]), image_input(picture[:, :, 2:8]))
     for width, height in ((20, 0), (0, 16)):
-        resized = GetVideoFrames.execute(video=sized_source, width=width, height=height)
+        resized = window_outputs(video=sized_source, width=width, height=height)
         assert resized["images"].shape == (1, 16, 20, 3)
         resized_facts = effective_video_facts(resized["video"])
         assert (resized_facts["width"], resized_facts["height"]) == (20, 16)
     with use_needed_outputs(("video", "fps", "frame_count")):
-        result = GetVideoFrames.execute(video=source, start_frame=3, frame_count=5)
+        result = window_outputs(video=source, start_frame=3, frame_count=5)
     assert set(result) == {"video", "fps", "frame_count"}
     assert (result["fps"], result["frame_count"]) == (6.0, 5)
     assert effective_video_facts(result["video"])["duration"] == Fraction(5, 6)
@@ -133,7 +133,7 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     video = video_from_source(encoded.getvalue())
     warnings = []
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
-        decoded = GetVideoFrames.execute(video=video, start_frame=15, frame_count=8)
+        decoded = window_outputs(video=video, start_frame=15, frame_count=8)
     assert decoded["frame_count"] == 2
     np.testing.assert_array_equal(
         image_input(decoded["images"])[:, 0, 0, 0], np.array([195, 208], dtype=np.float32) / 255
@@ -141,7 +141,7 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     assert not warnings
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         with use_needed_outputs(("video", "fps", "frame_count")):
-            metadata = GetVideoFrames.execute(video=video, start_frame=15, frame_count=8)
+            metadata = window_outputs(video=video, start_frame=15, frame_count=8)
     assert metadata["frame_count"] == 3
     assert warnings[0]["level"] == "warning"
     assert warnings[0]["code"] == "video.estimated_timing"
@@ -152,14 +152,12 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
             lambda name, data, blob: warnings.append(data) if name == "log" else None
         ):
             with use_needed_outputs(("video", "fps", "frame_count")):
-                metadata = GetVideoFrames.execute(
-                    video=last_source, start_frame=start, frame_count=8
-                )
+                metadata = window_outputs(video=last_source, start_frame=start, frame_count=8)
         assert metadata["frame_count"] == expected
         assert len(warnings) == int(estimated)
         if estimated:
             assert warnings[0]["code"] == "video.estimated_timing"
-        decoded = GetVideoFrames.execute(video=last_source, start_frame=start, frame_count=8)
+        decoded = window_outputs(video=last_source, start_frame=start, frame_count=8)
         assert decoded["frame_count"] == 1
 
 
@@ -189,10 +187,10 @@ def test_load_video_resizes_once_after_sizing_and_model_rounding(
         ]
     ).astype(np.uint8)
     video = assemble_video(pixels, fps=12)
-    result = LoadVideo.execute(
+    result = LoadVideoPreview.execute(
         file=video,
         frames=Record(
-            "on",
+            "window",
             {
                 "width": width,
                 "height": height,
@@ -242,15 +240,10 @@ def test_latent_mode_encodes_the_selected_clip_without_returning_pictures(
     expected = (
         torch.from_numpy(pixels[[1, 3, 5, 7]].astype(np.float32) / maximum).movedim(-1, 1) * 2 - 1
     )
-    for loader in (LoadVideo, GetVideoFrames):
-        prefix = "frames." if loader is LoadVideo else ""
-        for needed in (None, (prefix + "load_as.latent",)):
-            with use_needed_outputs(needed):
-                if loader is LoadVideo:
-                    result = loader.execute(file=video, frames=Record("on", window))["frames"]
-                else:
-                    result = loader.execute(video=video, **window)
-            latent = result["load_as"]["latent"]
-            torch.testing.assert_close(latent["samples"], expected, rtol=0, atol=0)
-            assert latent["downscale_ratio_spacial"] == 1
-            assert result.get("images", ABSENT) is ABSENT
+    for needed in (None, ("frames.load_as.latent",)):
+        with use_needed_outputs(needed):
+            result = LoadVideoPreview.execute(file=video, frames=Record("window", window))["frames"]
+        latent = result["load_as"]["latent"]
+        torch.testing.assert_close(latent["samples"], expected, rtol=0, atol=0)
+        assert latent["downscale_ratio_spacial"] == 1
+        assert result.get("images", ABSENT) is ABSENT

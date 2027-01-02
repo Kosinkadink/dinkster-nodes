@@ -33,16 +33,18 @@ from dinkster_api.v1 import (
 
 from .video_edits import TRIM_FIELDS, trim_controls, trim_video
 from .video_frames import (
+    FIT_RULES,
     FRAME_PARAMS,
+    FRAME_PRESET,
+    FRAME_RULES,
+    LOADER,
     SELECTION_FIELDS,
     fitted_size,
     frame_estimates,
     frame_outputs,
     window_rows,
 )
-from .video_load import load_frames, load_source, video_file
-
-LOADER = "dinkster.video.load_video_preview"
+from .video_load import load_frames, load_source, vhs_load_rules, video_file
 
 
 def _window_replacement(source: str, prefix: str) -> ReplacementRule:
@@ -56,36 +58,55 @@ def _window_replacement(source: str, prefix: str) -> ReplacementRule:
         *(k for k in SELECTION_FIELDS if k not in ("pick", "fit_to")),
     )
     inputs = {"frames." + k: MappingSource.copy(prefix + k) for k in fields}
+    inputs["file"] = MappingSource.copy("file" if prefix else "video")
+    # Some saves omit every default selection. The file loader defaulted to
+    # the whole clip, while extraction always applied its converted window.
+    omitted = tuple(
+        ReplacementPredicate.not_(ReplacementPredicate.value_present(prefix + key))
+        for key in ("pick", "fit_to", "load_as")
+    )
     if prefix:
-        # Keep a disabled, configured legacy window intact. Its nested choices
-        # cannot be activated without changing the result of the saved graph.
         cases.append(
             ReplacementCase.build(
                 LOADER,
                 when=ReplacementPredicate.all_of(
-                    ReplacementPredicate.value_equals("frames", "off"),
-                    *(
-                        ReplacementPredicate.not_(
-                            ReplacementPredicate.value_present("frames." + key)
-                        )
-                        for key in ("pick", "fit_to", "load_as")
+                    ReplacementPredicate.any_of(
+                        ReplacementPredicate.value_equals("frames", "off"),
+                        ReplacementPredicate.not_(ReplacementPredicate.value_present("frames")),
                     ),
+                    *omitted,
                 ),
-                inputs={"file": MappingSource.copy("file"), **inputs},
+                inputs=inputs,
                 outputs={"video": "video"},
                 slot_variants={"unit": "time", "frames": "off"},
             )
         )
-    for pick, output in product(
+    cases.append(
+        ReplacementCase.build(
+            LOADER,
+            when=ReplacementPredicate.all_of(*omitted),
+            inputs=inputs,
+            outputs={
+                "video": "video",
+                **{"frames." + k: prefix + k for k in ("images", "audio", "fps", "frame_count")},
+            },
+            slot_variants={**FRAME_PRESET, "frames": "window"},
+        )
+    )
+    for fit, pick, output, mode in product(
+        (*FIT_RULES, "custom"),
         ("every-frame", "every-nth", "random", "evenly-spaced"),
         ("images", "latent"),
+        ("on", "off") if prefix else ("on",),
     ):
-        # Model fit changes no pins. Ship the default case so clients without
-        # choice transfer leave other model fits on their original valid node.
-        choices = {"pick": pick, "fit_to": "nothing", "load_as": output}
+        # The editor expands the first fit to keep even dormant settings.
+        # Compiled graphs only carry active inputs and need explicit variants.
+        if mode == "off" and fit != "nothing":
+            continue
+        choices = {"pick": pick, "fit_to": fit, "load_as": output}
         conditions = [ReplacementPredicate.value_equals(prefix + k, v) for k, v in choices.items()]
         if prefix:
-            conditions.append(ReplacementPredicate.value_equals("frames", "on"))
+            conditions.append(ReplacementPredicate.value_equals("frames", mode))
         pins = ("audio", "fps", "frame_count", "load_as.latent" if output == "latent" else "images")
         cases.append(
             ReplacementCase.build(
@@ -93,19 +114,36 @@ def _window_replacement(source: str, prefix: str) -> ReplacementRule:
                 when=ReplacementPredicate.all_of(*conditions),
                 slot_variants={
                     "unit": "time",
-                    "frames": "window",
+                    "frames": "window" if mode == "on" else "off",
                     **{"frames." + k: v for k, v in choices.items()},
                 },
                 inputs={
-                    "file": MappingSource.copy("file" if prefix else "video"),
-                    **inputs,
+                    **{
+                        key: mapping
+                        for key, mapping in inputs.items()
+                        if fit in ("nothing", "custom") or not key.startswith("frames.fit_to.")
+                    },
                     **(
                         {"frames.load_as.vae": MappingSource.copy(prefix + "load_as.vae")}
                         if output == "latent"
                         else {}
                     ),
                 },
-                outputs={"video": "video", **{"frames." + k: prefix + k for k in pins}},
+                outputs={
+                    "video": "video",
+                    **{"frames." + k: prefix + k for k in pins if mode == "on"},
+                },
+            )
+        )
+    if prefix:
+        # An execution graph with extraction disabled consumes just the file.
+        cases.append(
+            ReplacementCase.build(
+                LOADER,
+                when=ReplacementPredicate.value_equals("frames", "off"),
+                inputs={"file": MappingSource.copy("file")},
+                outputs={"video": "video"},
+                slot_variants={"unit": "time", "frames": "off"},
             )
         )
     return ReplacementRule(source, cases=tuple(cases))
@@ -114,7 +152,7 @@ def _window_replacement(source: str, prefix: str) -> ReplacementRule:
 class LoadVideoPreview(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        load_as, *pins = frame_outputs(edited=True)
+        load_as, *pins = frame_outputs()
         width, height = fitted_size("file")
         resized = f"({width} != width(file) or {height} != height(file))"
 
@@ -251,7 +289,7 @@ class LoadVideoPreview(Node):
                     "else unit.start_time"
                 ),
                 "cut_frames": cut_frames,
-                **frame_estimates("file", "frames.", edited=True),
+                **frame_estimates("file", "frames."),
             },
             search_terms=(
                 "trim",
@@ -264,6 +302,19 @@ class LoadVideoPreview(Node):
                 "LoadVideo",
             ),
             replacements=(
+                *vhs_load_rules(),
+                *FRAME_RULES,
+                ReplacementRule(
+                    "LoadVideo",
+                    cases=(
+                        ReplacementCase.build(
+                            LOADER,
+                            slot_variants=FRAME_PRESET,
+                            inputs={"file": MappingSource.copy("file")},
+                            outputs={"video": "VIDEO"},
+                        ),
+                    ),
+                ),
                 _window_replacement("dinkster.video.load_video", "frames."),
                 _window_replacement("dinkster.video.get_video_frames", ""),
                 ReplacementRule(
@@ -279,13 +330,7 @@ class LoadVideoPreview(Node):
                     cases=(
                         ReplacementCase.build(
                             LOADER,
-                            slot_variants={
-                                "unit": "time",
-                                "frames": "on",
-                                "frames.pick": "every-frame",
-                                "frames.fit_to": "nothing",
-                                "frames.load_as": "images",
-                            },
+                            slot_variants=FRAME_PRESET,
                         ),
                     ),
                 ),
@@ -365,7 +410,7 @@ class LoadVideoPreview(Node):
                     "frames",
                     label="Frame Selection",
                     default="on",
-                    shared=(*window_rows("file", edited=True), load_as),
+                    shared=(*window_rows("file"), load_as),
                     options=(
                         # Saved whole-file graphs have no nested load_as selection.
                         Option("off", rows=outputs(whole=True)),
@@ -404,9 +449,5 @@ class LoadVideoPreview(Node):
             if start or (length and (extent is None or length != float(cast(float, extent)))):
                 value = trim_video(value, unit, strict_duration)
         return cls.outputs(
-            **load_frames(
-                value,
-                frames if frames is not None else Record("off", {}),
-                edited=frames is None or frames.key != "window",
-            )
+            **load_frames(value, frames if frames is not None else Record("off", {}))
         )
