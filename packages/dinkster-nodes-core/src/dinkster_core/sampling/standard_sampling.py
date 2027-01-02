@@ -46,6 +46,9 @@ from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES, samplers_for
 from .sigma_schedulers import SCHEDULER_NAMES
 
+# Engine reads this literal before importing the pack.
+SAMPLING_API = "primitives/1"
+
 _NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
 _UNIPC = ("uni_pc", "uni_pc_bh2")
 _NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", *_UNIPC)

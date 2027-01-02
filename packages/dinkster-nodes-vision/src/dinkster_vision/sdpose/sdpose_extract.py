@@ -34,6 +34,9 @@ from dinkster_pack_helpers.pose import (
     PoseSkeleton,
 )
 
+# Engine reads this literal before importing the pack.
+SAMPLING_API = "primitives/1"
+
 
 def _openpose_frames(
     keypoints: list[Any], scores: list[Any], height: int, width: int
