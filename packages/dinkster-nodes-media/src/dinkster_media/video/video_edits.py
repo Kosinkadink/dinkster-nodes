@@ -54,37 +54,29 @@ _FLIP_AXES = {
 
 
 def _trim_video(
-    video: object, start_time: float, duration: float, strict_duration: bool
+    video: object, start_time: float | Fraction, duration: float | Fraction, strict_duration: bool
 ) -> dict[str, object]:
     value = bind_video_value(video, resolver_from_env())
     if duration < 0:
         raise ValueError(f"the duration must be 0 or more, got {duration}")
     if start_time == 0 and duration == 0:
         return value
-    source_duration = effective_video_facts(value)["duration"]
+    edit = {
+        "trim": {"start_time": start_time, "duration": duration},
+        "strict_duration": strict_duration,
+    }
     if "components" in value and not value["edits"]:
-        # Frames held in memory refuse a window past their end even when not strict.
-        if float(cast(float, source_duration)) < start_time + duration:
-            raise ValueError(
-                f"Failed to trim video:\nSource duration: {float(cast(float, source_duration))}"
-                f"\nStart time: {start_time}\nTarget duration: {duration}"
-            )
+        # Reject invalid windows before encoding, using the same end-relative rules as files.
+        edit_video(value, edit)
         with io.BytesIO() as encoded:
             save_video_stream(value, encoded, container="mp4", source_components=True)
             value = video_from_source(encoded.getvalue())
-    # The engine resolves each trim against what the trims before it kept.
-    return edit_video(
-        value,
-        {
-            "trim": {"start_time": start_time, "duration": duration},
-            "strict_duration": strict_duration,
-        },
-    )
+    return edit_video(value, edit)
 
 
 def frame_window(
     start_frame: int, frame_count: int, total: int | None, fps: Fraction, strict: bool
-) -> tuple[float, float]:
+) -> tuple[Fraction, Fraction]:
     """A frame window in seconds. Not strict, a start past the end keeps the
     last frame and a count past the end keeps what is there, as ComfyUI's
     Crop Video (Temporal) does."""
@@ -92,7 +84,7 @@ def frame_window(
         start_frame = min(start_frame, max(total - 1, 0))
         if frame_count:
             frame_count = min(frame_count, total - start_frame)
-    return float(start_frame / fps), float(frame_count / fps)
+    return start_frame / fps, frame_count / fps
 
 
 TRIM_FIELDS = {
@@ -105,17 +97,11 @@ TRIM_FIELDS = {
 }
 
 
-def trim_controls(*, preview: bool = False) -> tuple[Choice, Input, State, State]:
-    strict_help = (
-        "On: stop with an error if the requested trim extends past the end. "
-        "Off: keep just the remaining frames."
-    )
-    if not preview:
-        strict_help += " For video made directly from images, time trims must fit either way."
+def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
     return (
         Choice(
             "unit",
-            label="Trim" if preview else "",
+            label=label,
             options=(
                 Option(
                     "time",
@@ -184,7 +170,10 @@ def trim_controls(*, preview: bool = False) -> tuple[Choice, Input, State, State
             _BOOLEAN,
             default=False,
             widget=BooleanWidget(label_on="on", label_off="off"),
-            tooltip=strict_help,
+            tooltip=(
+                "On: stop with an error if the trim extends past the end. "
+                "Off: keep the remaining frames from your start without adding extra frames."
+            ),
         ),
         State("last_duration", _FLOAT, part_of_run=False),
         State("last_fps", _FLOAT, part_of_run=False),
