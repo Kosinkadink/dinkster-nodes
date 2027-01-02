@@ -25,8 +25,8 @@ initialize_inference_process()
 samplers = importlib.import_module("dinkster_inference.samplers")
 schema = KSampler.schema()
 for name, expected in (
-    ("sampler_name", samplers.KSampler.SAMPLERS),
-    ("scheduler", samplers.KSampler.SCHEDULERS),
+    ("sampler_name", samplers.SAMPLER_NAMES),
+    ("scheduler", samplers.SCHEDULER_NAMES),
 ):
     spec = schema.input(name)
     assert spec is not None and isinstance(spec.widget, ComboWidget)

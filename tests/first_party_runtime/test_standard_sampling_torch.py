@@ -400,7 +400,7 @@ def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyP
     model, raw = _model()
     from dinkster_inference import samplers
 
-    monkeypatch.setattr(samplers.KSampler, "SAMPLERS", ["euler"])
+    monkeypatch.setattr(samplers, "SAMPLER_NAMES", ["euler"])
     with pytest.raises(ValueError, match="ab3"):
         KSampler.execute(
             model=model,
@@ -421,14 +421,14 @@ def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyP
 def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: str) -> None:
     model, _ = _model()
 
-    def schedule(start: int, leftover: bool) -> Any:
+    def schedule(start: int, leftover: bool, denoise: float = 1.0) -> Any:
         return PrepareSampling.execute(
             model=model,
             noise_seed=739,
             steps=4,
             sampler_name=sampler,
             scheduler="normal",
-            denoise=1.0,
+            denoise=denoise,
             add_noise="disable",
             start_at_step=start,
             end_at_step=3,
@@ -438,6 +438,7 @@ def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: s
     # The fixture's linear schedule spans five intervals instead of four.
     torch.testing.assert_close(schedule(1, True), torch.tensor([0.8, 0.6, 0.4]))
     torch.testing.assert_close(schedule(1, False), torch.tensor([0.8, 0.6, 0.0]))
+    torch.testing.assert_close(schedule(1, True, 0.5), torch.tensor([4, 3, 2]) / 9)
     assert schedule(3, True).numel() == 0
 
 
