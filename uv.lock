@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "dinkster-core"
-version = "0.0.4"
+version = "0.0.5"
 source = { editable = "packages/dinkster-nodes-core" }
 dependencies = [
     { name = "comfy-kitchen" },
@@ -1226,7 +1226,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-vision"
-version = "0.0.2"
+version = "0.0.3"
 source = { editable = "packages/dinkster-nodes-vision" }
 dependencies = [
     { name = "av" },
