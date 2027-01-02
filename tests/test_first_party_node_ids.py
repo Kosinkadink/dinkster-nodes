@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from dinkster_api.v1 import with_identity_replacement
 from dinkster_graph import Graph, GraphNode, migrate_node_replacements
-from dinkster_schema import Node, NodeSchema
+from dinkster_schema import Node, NodeSchema, schema_to_wire
 from dinkster_schema.replace import rule_to_wire, validate_replacement_references
 from dinkster_utilities.text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
@@ -30,9 +31,84 @@ def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
     assert not manifest.removed_problems
 
 
+# Existing authored labels, not precedents. Delete entries as the rows are corrected.
+_LEGACY_LABELS = {
+    ("dinkster.sd.un_clip_conditioning", "title", "unCLIP Conditioning"),
+    ("dinkster.models.load_clip", "encoder", "Encoder"),
+    ("dinkster.models.model_merge_blocks_v2", "layout", "Layout"),
+    ("dinkster.models.execution_preferences", "gpu_count", "GPU count"),
+    ("dinkster.models.execution_preferences", "strategy", "multi-GPU mode"),
+    ("dinkster.models.conditioning_branches_set_properties", "added", "New"),
+    ("dinkster.models.conditioning_branches_set_properties_and_combine", "added", "New"),
+    ("dinkster.models.conditioning_branches_set_default_combine", "added", "Default"),
+    ("dinkster.models.vae_loader", "vae_name", "VAE"),
+    ("dinkster.models.control_net_loader", "control_net_name", "ControlNet"),
+    ("dinkster.models.diff_control_net_loader", "control_net_name", "ControlNet"),
+    ("dinkster.models.unet_loader", "dequant_dtype", "GGUF decode precision"),
+    ("dinkster.models.unet_loader", "patch_dtype", "GGUF patch precision"),
+    ("dinkster.models.unet_loader", "patch_on_device", "Keep GGUF patches on device"),
+    ("dinkster.models.clip_vision_loader", "clip_name", "CLIP"),
+    ("dinkster.image.load_image", "channels", "Alpha"),
+    ("dinkster.image.load_images", "channels", "Alpha"),
+    ("dinkster.video.load_video_preview", "unit", "Trim"),
+    ("dinkster.video.load_video_preview", "frames", "Frame Selection"),
+    ("dinkster.video.load_video_preview", "max_output_frames", "Max output frames"),
+    ("dinkster.utilities.unpack", "set_count", "Set count"),
+    ("dinkster.sd.gligen_loader", "gligen_name", "GLIGEN"),
+    ("dinkster.sd.photo_maker_loader", "photomaker_model_name", "PhotoMaker"),
+} | {
+    (f"dinkster.models.{node}", "lora_name", "LoRA")
+    for node in (
+        "create_hook_lora",
+        "create_hook_lora_model_only",
+        "lora_loader",
+        "lora_loader_model_only",
+        "load_lora_model",
+        "load_lora_text_encoder",
+        "lora_loader_bypass",
+        "lora_loader_bypass_model_only",
+    )
+}
+
+
+def _label_problems(node: str, body: object, option: str = "") -> Iterator[tuple[str, str, str]]:
+    # Walk all alternatives, including shared rows and ordered member templates.
+    if isinstance(body, list):
+        for child in body:
+            yield from _label_problems(node, child, option)
+    if not isinstance(body, dict):
+        return
+    kind, key = body.get("kind"), body.get("id", "")
+    for field in ("label", "memberLabel"):
+        label = body.get(field)
+        if not isinstance(label, str) or not label:
+            continue
+        if kind == "section" or (kind == "group" and (field == "label" or "member" in body)):
+            if label[0].islower() or "_" in label:
+                yield node, key, label
+        elif kind in ("input", "output", "choice", "typeChoice", "use", "button", "group"):
+            # Existing model layouts expose the exact checkpoint block keys.
+            block = (
+                node == "dinkster.models.model_merge_blocks_v2"
+                and kind == "input"
+                and option
+                and key == f"{option}_{label}"
+            )
+            if not block and (label != label.lower() or "_" in label):
+                yield node, key, label
+    if node in ("dinkster.utilities.primitive_int", "dinkster.utilities.primitive_float"):
+        label = body.get("label")
+        if key in ("minimum", "maximum") and label != key[:3]:
+            yield node, key, str(label)
+    for field in ("rows", "member", "value", "shared", "options", "variants"):
+        if field in body:
+            yield from _label_problems(node, body[field], body.get("key", option))
+
+
 def test_first_party_english_names_match_declarations() -> None:
     missing = []
     mismatched = []
+    problems = set()
     for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
         manifest = load_manifest(path)
         english = next(
@@ -56,9 +132,18 @@ def test_first_party_english_names_match_declarations() -> None:
                 missing.append(schema.node_type)
             if name != schema.display_name:
                 mismatched.append(f"{schema.node_type}: {name!r} != {schema.display_name!r}")
+            if name[:1].islower() or "_" in name:
+                problems.add((schema.node_type, "title", name))
+            wire = schema_to_wire(schema)
+            problems.update(_label_problems(schema.node_type, wire["body"]))
+            problems.update(_label_problems(schema.node_type, wire["interface"]))
     assert not missing, f"First-party nodes displayed by id: {sorted(missing)}"
     assert not mismatched, "English names differ from declarations:\n" + "\n".join(
         sorted(mismatched)
+    )
+    assert problems == _LEGACY_LABELS, (
+        f"See docs/node-design.md. New label problems: {sorted(problems - _LEGACY_LABELS)}; "
+        f"remove fixed exceptions: {sorted(_LEGACY_LABELS - problems)}"
     )
 
 

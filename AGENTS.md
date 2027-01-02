@@ -2,6 +2,8 @@
 
 See the [maintainer guide](docs/maintaining.md) for contributor setup, check commands and publication rules.
 
+- Before adding or changing a node, follow the [first-party node design guide](docs/node-design.md). For layout or wiring changes, show rendered before and after views and a worked wiring example before implementation.
+
 ## Where things go
 
 Each entry names the one place for a kind of change and the test that fails when
