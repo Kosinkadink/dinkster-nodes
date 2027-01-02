@@ -68,7 +68,7 @@ class ZImageFunControlnet(Node):
                 Input("image", _IMAGE, required=False),
                 Input("inpaint_image", _IMAGE, required=False),
                 Input("mask", _MASK, required=False),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_range(),)),
+                Section("advanced", label="Active Range", collapsed=True, rows=(*_range(),)),
                 Output("MODEL", _MODEL),
             ),
         )

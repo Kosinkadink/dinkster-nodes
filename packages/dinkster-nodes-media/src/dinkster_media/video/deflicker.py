@@ -70,7 +70,7 @@ class VideoDeflicker(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Batch Matching",
                     collapsed=True,
                     rows=(
                         replace(

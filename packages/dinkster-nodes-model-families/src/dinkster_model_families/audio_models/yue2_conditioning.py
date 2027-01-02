@@ -62,7 +62,7 @@ class YuE2GenerateABC(Node):
                 Input("mode", _COMBO, widget=ComboWidget(_MODES), tooltip=_MODE_DOC),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Token Sampling",
                     collapsed=True,
                     rows=(
                         Input(
@@ -195,7 +195,7 @@ class YuE2GenerateMusic(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Token Sampling",
                     collapsed=True,
                     rows=(
                         Input(

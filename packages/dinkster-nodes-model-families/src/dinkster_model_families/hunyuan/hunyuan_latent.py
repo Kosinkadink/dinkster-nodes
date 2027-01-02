@@ -83,7 +83,7 @@ class HunyuanRefinerLatent(Node):
                 Input("latent", _LATENT),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Noise Augmentation",
                     collapsed=True,
                     rows=(
                         Input(

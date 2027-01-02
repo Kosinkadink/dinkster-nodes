@@ -64,7 +64,7 @@ class HunyuanImageToVideo(Node):
                 Input("start_image", _IMAGE, required=False),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Guidance",
                     collapsed=True,
                     rows=(
                         Input(
@@ -207,7 +207,7 @@ class HunyuanVideo15SuperResolution(Node):
                 Input("latent", _LATENT),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Noise Augmentation",
                     collapsed=True,
                     rows=(
                         Input(

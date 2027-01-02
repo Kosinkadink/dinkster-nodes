@@ -96,7 +96,7 @@ class LTXVScheduler(Node):
                 Input("latent", _LATENT, required=False),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Schedule Stretch",
                     collapsed=True,
                     rows=(
                         Input(

@@ -221,7 +221,7 @@ class ResolutionSelector(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Size Multiple",
                     collapsed=True,
                     visible=Formula("model == 'custom'"),
                     rows=(

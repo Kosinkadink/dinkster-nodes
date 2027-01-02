@@ -117,7 +117,7 @@ class CLIPTextEncodeSDXL(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Crop Offset",
                     collapsed=True,
                     rows=(
                         Input(

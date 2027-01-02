@@ -194,7 +194,7 @@ class LatentOperationSharpen(Node):
                 body=(
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sharpening",
                         collapsed=True,
                         rows=(
                             Input(

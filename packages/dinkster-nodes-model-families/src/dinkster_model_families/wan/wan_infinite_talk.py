@@ -95,7 +95,7 @@ class WanInfiniteTalkToVideo(Node):
                 Input("previous_frames", _IMAGE, required=False),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Motion Frames",
                     collapsed=True,
                     rows=(
                         Input(

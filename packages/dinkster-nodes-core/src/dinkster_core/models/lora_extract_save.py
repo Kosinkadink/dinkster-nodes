@@ -202,7 +202,7 @@ class LoraSave(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Extraction",
                         collapsed=True,
                         rows=(
                             Input(

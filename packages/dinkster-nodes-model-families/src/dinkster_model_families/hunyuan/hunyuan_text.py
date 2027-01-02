@@ -83,7 +83,7 @@ class TextEncodeHunyuanVideo_ImageToVideo(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Image Interleaving",
                     collapsed=True,
                     rows=(
                         Input(

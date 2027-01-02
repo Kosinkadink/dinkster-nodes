@@ -176,7 +176,7 @@ class SamplerEulerAncestral(Node):
                 (
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Noise",
                         collapsed=True,
                         rows=(
                             _float(
@@ -233,7 +233,7 @@ class SamplerLMS(Node):
                 (
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Solver Order",
                         collapsed=True,
                         rows=(
                             Input("order", _INT, default=4, widget=NumberWidget(min=1, max=100)),
@@ -259,7 +259,7 @@ class SamplerDPMPP_3M_SDE(Node):
                 (
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Noise",
                         collapsed=True,
                         rows=(
                             _float(
@@ -301,7 +301,7 @@ class SamplerDPMPP_2M_SDE(Node):
                     Input("solver_type", _COMBO, widget=ComboWidget(options=("midpoint", "heun"))),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Noise",
                         collapsed=True,
                         rows=(
                             _float(

@@ -460,7 +460,7 @@ class RenormCFG(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="CFG Limits",
                         collapsed=True,
                         rows=(
                             Input(

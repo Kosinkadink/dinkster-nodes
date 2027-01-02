@@ -51,7 +51,6 @@ _LEGACY_LABELS = {
     ("dinkster.image.load_image", "channels", "Alpha"),
     ("dinkster.image.load_images", "channels", "Alpha"),
     ("dinkster.video.load_video_preview", "frames", "Frame Selection"),
-    ("dinkster.video.load_video_preview", "max_output_frames", "Max output frames"),
     ("dinkster.utilities.unpack", "set_count", "Set count"),
     ("dinkster.sd.gligen_loader", "gligen_name", "GLIGEN"),
     ("dinkster.sd.photo_maker_loader", "photomaker_model_name", "PhotoMaker"),

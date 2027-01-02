@@ -111,7 +111,7 @@ class ModelSamplingDiscrete(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Terminal SNR",
                         collapsed=True,
                         rows=(
                             Input(
@@ -215,7 +215,7 @@ class ModelSamplingContinuousEDM(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Range",
                         collapsed=True,
                         rows=(
                             _sigma("sigma_max", 120.0),
@@ -271,7 +271,7 @@ class ModelSamplingContinuousV(Node):
                     _combo("sampling", ("v_prediction",), "v_prediction"),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Range",
                         collapsed=True,
                         rows=(
                             _sigma("sigma_max", 500.0),
@@ -370,7 +370,7 @@ class ModelSamplingAuraFlow(Node):
                     _float("shift", 1.73),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sampling",
                         collapsed=True,
                         rows=(
                             Input(
@@ -417,7 +417,7 @@ class ModelSamplingFlux(Node):
                     ),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Shift Range",
                         collapsed=True,
                         rows=(
                             _float(
@@ -554,7 +554,7 @@ class ModelComputeDtype(Node):
                 (
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Precision",
                         collapsed=True,
                         rows=(
                             _combo(
@@ -601,7 +601,7 @@ class VAEComputeDtype(Node):
                     Input("vae", vae_type),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Precision",
                         collapsed=True,
                         rows=(
                             Input(

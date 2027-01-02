@@ -28,7 +28,7 @@ def _schema(node_type: str, display_name: str) -> NodeSchema:
             Input("model", _MODEL),
             Section(
                 "advanced",
-                label="Advanced",
+                label="Minimum CFG",
                 collapsed=True,
                 rows=(
                     Input(

@@ -100,7 +100,7 @@ class CLIPSetLastLayer(Node):
                     Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Layer Cutoff",
                         collapsed=True,
                         rows=(
                             Input(

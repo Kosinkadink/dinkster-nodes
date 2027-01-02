@@ -56,7 +56,7 @@ class SUPIRApply(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Restoration",
                     collapsed=True,
                     rows=(
                         Input(

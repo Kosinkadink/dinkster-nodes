@@ -78,7 +78,7 @@ class _FreeU(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Feature Gains",
                         collapsed=True,
                         rows=(
                             *(

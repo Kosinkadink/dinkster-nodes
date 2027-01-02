@@ -119,7 +119,7 @@ class WanMoveVisualizeTracks(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Track Style",
                     collapsed=True,
                     rows=(
                         Input(

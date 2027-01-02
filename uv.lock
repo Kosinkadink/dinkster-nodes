@@ -825,7 +825,7 @@ inference = [
 
 [[package]]
 name = "dinkster-3d"
-version = "0.0.20"
+version = "0.0.21"
 source = { editable = "packages/dinkster-nodes-3d" }
 dependencies = [
     { name = "dinkster-api" },
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "dinkster-core"
-version = "0.0.5"
+version = "0.0.6"
 source = { editable = "packages/dinkster-nodes-core" }
 dependencies = [
     { name = "comfy-kitchen" },
@@ -962,7 +962,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-media"
-version = "0.0.11"
+version = "0.0.12"
 source = { editable = "packages/dinkster-nodes-media" }
 dependencies = [
     { name = "av" },
@@ -1005,7 +1005,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-model-families"
-version = "0.0.4"
+version = "0.0.5"
 source = { editable = "packages/dinkster-nodes-model-families" }
 dependencies = [
     { name = "av" },
@@ -1209,7 +1209,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-utilities"
-version = "0.0.30"
+version = "0.0.31"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1226,7 +1226,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-vision"
-version = "0.0.3"
+version = "0.0.4"
 source = { editable = "packages/dinkster-nodes-vision" }
 dependencies = [
     { name = "av" },

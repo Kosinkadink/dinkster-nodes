@@ -25,14 +25,14 @@ def scope(rows: Sequence[object], shared: Sequence[object] = ()) -> list[object]
 
 
 def advanced_ids(rows: Sequence[object], shared: Sequence[object] = ()) -> tuple[str, ...]:
-    """The ids of the rows in one scope's Advanced section, in order; none without one.
+    """The ids of the rows in one scope's folded advanced section, in order.
 
-    The section holds what the old declaration marked advanced: it is labeled
-    Advanced and starts closed. ``shared`` resolves an option's Use rows."""
+    The saved section id stays stable when its heading changes.
+    ``shared`` resolves an option's Use rows."""
     sections = [row for row in rows if isinstance(row, Section) and row.id == "advanced"]
     assert len(sections) <= 1
     for section in sections:
-        assert (section.label, section.collapsed) == ("Advanced", True)
+        assert section.collapsed and section.label and section.label != "Advanced"
     return tuple(
         getattr(row, "id", "") for section in sections for row in scope(section.rows, shared)
     )

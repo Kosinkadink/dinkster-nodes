@@ -111,7 +111,7 @@ class KarrasScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Curve",
                         collapsed=True,
                         rows=(
                             _float("sigma_max", 14.614642, 0.0, 5000.0, 0.01),
@@ -146,7 +146,7 @@ class ExponentialScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Range",
                         collapsed=True,
                         rows=(
                             _float("sigma_max", 14.614642, 0.0, 5000.0, 0.01),
@@ -178,7 +178,7 @@ class PolyexponentialScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Curve",
                         collapsed=True,
                         rows=(
                             _float("sigma_max", 14.614642, 0.0, 5000.0, 0.01),
@@ -215,7 +215,7 @@ class LaplaceScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Sigma Curve",
                         collapsed=True,
                         rows=(
                             _float("sigma_max", 14.614642, 0.0, 5000.0, 0.01),
@@ -253,7 +253,7 @@ class VPScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Beta Curve",
                         collapsed=True,
                         rows=(
                             _float("beta_d", 19.9, 0.0, 5000.0, 0.01),
@@ -291,7 +291,7 @@ class BetaSamplingScheduler(Node):
                     _integer("steps", 20, 1, 10_000),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Beta Curve",
                         collapsed=True,
                         rows=(
                             _float("alpha", 0.6, 0.0, 50.0, 0.01),

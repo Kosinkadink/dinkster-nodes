@@ -263,7 +263,7 @@ class CreateHookKeyframesInterpolated(Node):
                     Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Logging",
                         collapsed=True,
                         rows=(
                             Input(
@@ -347,7 +347,7 @@ class CreateHookKeyframesFromFloats(Node):
                     Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Logging",
                         collapsed=True,
                         rows=(
                             Input(

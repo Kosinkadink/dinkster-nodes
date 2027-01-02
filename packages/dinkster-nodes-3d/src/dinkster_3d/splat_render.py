@@ -129,7 +129,7 @@ class RenderSplat(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Appearance",
                     collapsed=True,
                     rows=(
                         Input(

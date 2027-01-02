@@ -469,7 +469,7 @@ class StringContains(Node):
                 _text("substring"),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Case Sensitivity",
                     collapsed=True,
                     rows=(
                         Input(
@@ -523,7 +523,7 @@ class StringCompare(Node):
                 _combo("mode", ("Starts With", "Ends With", "Equal")),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Case Sensitivity",
                     collapsed=True,
                     rows=(
                         Input(
@@ -579,7 +579,9 @@ class RegexMatch(Node):
             body=(
                 _text("string"),
                 _text("regex_pattern"),
-                Section("advanced", label="Advanced", collapsed=True, rows=(*_regex_inputs(),)),
+                Section(
+                    "advanced", label="Pattern Options", collapsed=True, rows=(*_regex_inputs(),)
+                ),
                 Output("matches", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
@@ -622,7 +624,7 @@ class RegexExtract(Node):
                 _combo("mode", ("First Match", "All Matches", "First Group", "All Groups")),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Pattern Options",
                     collapsed=True,
                     rows=(
                         *_regex_inputs(),
@@ -690,7 +692,7 @@ class RegexReplace(Node):
                 _text("replace"),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Pattern Options",
                     collapsed=True,
                     rows=(
                         *_regex_inputs(optional=True),

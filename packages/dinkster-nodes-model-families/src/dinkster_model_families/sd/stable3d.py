@@ -142,7 +142,7 @@ class StableZero123_Conditioning_Batched(Node):
                 _angle("azimuth", -180.0, 180.0),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Camera Steps",
                     collapsed=True,
                     rows=(
                         _angle(

@@ -217,7 +217,7 @@ class WanTrackToVideo(Node):
                 Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Track Sampling",
                     collapsed=True,
                     rows=(
                         Input(

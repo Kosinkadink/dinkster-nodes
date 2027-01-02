@@ -37,7 +37,7 @@ class EmptyAudio(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Audio Format",
                     collapsed=True,
                     rows=(
                         Input(

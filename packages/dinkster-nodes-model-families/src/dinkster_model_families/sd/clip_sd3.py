@@ -41,7 +41,7 @@ class CLIPTextEncodeSD3(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Prompt Padding",
                     collapsed=True,
                     rows=(
                         Input(

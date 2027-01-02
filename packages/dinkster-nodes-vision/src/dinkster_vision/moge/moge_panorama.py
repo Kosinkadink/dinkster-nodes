@@ -81,7 +81,7 @@ class MoGePanoramaInference(Node):
                 ),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Refinement",
                     collapsed=True,
                     rows=(
                         Input(

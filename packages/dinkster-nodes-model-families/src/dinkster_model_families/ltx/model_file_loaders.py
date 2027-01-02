@@ -77,7 +77,7 @@ class LTXAVTextEncoderLoader(Node):
                 _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Section(
                     "advanced",
-                    label="Advanced",
+                    label="Device",
                     collapsed=True,
                     rows=(
                         _combo(

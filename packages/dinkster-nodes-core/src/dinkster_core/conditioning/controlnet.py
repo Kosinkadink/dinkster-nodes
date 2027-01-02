@@ -251,7 +251,7 @@ class ControlNetInpaintingAliMamaApply(Node):
                     Input("image", _IMAGE),
                     Input("mask", TypeExpr.concrete(MASK_TYPE)),
                     _strength(),
-                    Section("advanced", label="Advanced", collapsed=True, rows=(*_range(),)),
+                    Section("advanced", label="Active Range", collapsed=True, rows=(*_range(),)),
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),

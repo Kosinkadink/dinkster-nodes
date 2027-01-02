@@ -61,7 +61,7 @@ class TorchCompileModel(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Backend",
                         collapsed=True,
                         rows=(
                             Input(

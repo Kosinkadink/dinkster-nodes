@@ -40,7 +40,7 @@ class ScaleROPE(Node):
                     Input("model", _MODEL),
                     Section(
                         "advanced",
-                        label="Advanced",
+                        label="Axis Transform",
                         collapsed=True,
                         rows=(
                             *(
