@@ -67,7 +67,7 @@ FIT_RULES = {
 }
 
 
-def fit_rows() -> tuple[Choice, ...]:
+def fit_rows(*, edited: bool) -> tuple[Choice, ...]:
     rows = (
         Input(
             "size_multiple",
@@ -98,7 +98,7 @@ def fit_rows() -> tuple[Choice, ...]:
     return (
         Choice(
             "fit_to",
-            label="fit to",
+            label="model fit" if edited else "fit to",
             default="nothing",
             tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
             on_edit=tuple(
@@ -162,24 +162,22 @@ SELECTION_FIELDS = (
 FRAME_PARAMS: dict[str, Any] = {"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}}
 
 
-def window_rows(
-    source: str, *, edited: bool = False
-) -> tuple[Section | Input | Choice | Editor, ...]:
-    multiple = (
-        "fit_to.size_multiple if fit_to == 'custom' else "
-        + "".join(
-            f"{value} if fit_to == '{name}' else " for name, (value, _, _) in FIT_RULES.items()
-        )
-        + "1"
-    )
+def fitted_size(source: str) -> tuple[str, str]:
     fitted_width = (
         f"floor((width if width > 0 else width({source}) * height / height({source}) "
-        f"if height > 0 else width({source})) / ({multiple}) + 0.5) * ({multiple})"
+        f"if height > 0 else width({source})) / fit_multiple + 0.5) * fit_multiple"
     )
     fitted_height = (
         f"floor((height if height > 0 else height({source}) * width / width({source}) "
-        f"if width > 0 else height({source})) / ({multiple}) + 0.5) * ({multiple})"
+        f"if width > 0 else height({source})) / fit_multiple + 0.5) * fit_multiple"
     )
+    return fitted_width, fitted_height
+
+
+def window_rows(
+    source: str, *, edited: bool = False
+) -> tuple[Section | Input | Choice | Editor, ...]:
+    fitted_width, fitted_height = fitted_size(source)
     window = (
         Input(
             "start_frame",
@@ -261,7 +259,9 @@ def window_rows(
             tooltip="Resample before picking frames. Use 0 to keep the source frame rate.",
             # Match a wired edit: a positive rate requests timestamp
             # resampling even when it equals the file's nominal rate.
-            automatic=Formula("0" if edited else f"fps({source})"),
+            automatic=Formula(
+                f"fps({source}) if frames == 'window' else 0" if edited else f"fps({source})"
+            ),
             automatic_fallback_safe=True,
             widget=NumberWidget(min=0.0, max=1000.0, step=0.01, special={0: "source"})
             if edited
@@ -289,8 +289,12 @@ def window_rows(
         ),
     )
     return (
-        *(selection if edited else (Section("window", label="Window", rows=window + selection),)),
-        *fit_rows(),
+        *(
+            window + selection
+            if edited
+            else (Section("window", label="Window", rows=window + selection),)
+        ),
+        *fit_rows(edited=edited),
         Input(
             "method",
             TypeExpr.concrete(CORE_COMBO),
@@ -352,20 +356,24 @@ def frame_estimates(source: str, prefix: str = "", *, edited: bool = False) -> d
         f"min(available_frames, {prefix}pick.count)"
     )
     if edited:
-        window = "available_frames"
-        remaining = f"ceil({count} * {rate} / fps({source}))"
+        window = f"({window} if frames == 'window' else available_frames)"
+        remaining = f"{remaining} if frames == 'window' else ceil({count} * {rate} / fps({source}))"
         limit = f"{prefix}max_output_frames"
         selected = (
+            f"({selected}) if frames == 'window' else "
             f"min({limit} if {limit} > 0 else available_frames, "
             f"available_frames if {prefix}pick == 'every-frame' else "
             f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
             f"min(available_frames, {prefix}pick.count))"
         )
     step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
-    for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
+    multiple = f"{prefix}fit_to.size_multiple"
+    for name, (size, rule_step, rule_extra) in reversed(FIT_RULES.items()):
+        multiple = f"({size} if {prefix}fit_to == '{name}' else {multiple})"
         step = f"({rule_step} if {prefix}fit_to == '{name}' else {step})"
         extra = f"({rule_extra} if {prefix}fit_to == '{name}' else {extra})"
     return {
+        "fit_multiple": Formula(multiple),
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
         "selected_fps": Formula(
@@ -385,7 +393,7 @@ def frame_outputs(*, edited: bool = False) -> tuple[Choice | Output, ...]:
     return (
         Choice(
             "load_as",
-            label="as",
+            label="output format" if edited else "as",
             default="images",
             options=(
                 Option("images"),
@@ -549,6 +557,7 @@ class GetVideoFrames(Node):
         return NodeSchema(
             node_type="dinkster.video.get_video_frames",
             display_name="Get Video Frames",
+            search_visibility="hidden",
             category="video",
             derived=frame_estimates("video"),
             search_terms=("video to images", "GetVideoComponents", "SampleVideoFrame"),
