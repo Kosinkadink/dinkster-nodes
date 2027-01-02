@@ -101,9 +101,8 @@ def _runtime_samplers() -> Any:
 
 
 def samplers_for(name: str) -> Any:
-    # KSampler silently substitutes its first sampler for an unknown name.
     samplers = _runtime_samplers()
-    if name not in samplers.KSampler.SAMPLERS:
+    if name not in samplers.SAMPLER_NAMES:
         raise ValueError(f"Installed dinkster-inference does not support sampler {name!r}")
     return samplers
 
