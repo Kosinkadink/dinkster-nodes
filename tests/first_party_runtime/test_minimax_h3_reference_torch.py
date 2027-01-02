@@ -66,6 +66,45 @@ def test_reference_videos_pair_with_soundtracks_by_position() -> None:
     assert [(b["latent_h"], b["latent_w"]) for b in blocks] == [(2, 2), (44, 90)]
 
 
+@pytest.mark.parametrize(
+    ("available", "hold", "expected"), [(157, False, 141), (157, True, 158), (40, True, 158)]
+)
+def test_short_reference_tail_is_held_only_when_requested(
+    available: int, hold: bool, expected: int
+) -> None:
+    class VideoVae:
+        def encode(self, pixels: torch.Tensor) -> torch.Tensor:
+            labels = (pixels[:, 0, 0, 0] * 255).round().int().tolist()
+            assert labels == [min(i, available - 1) for i in range(expected)]
+            return torch.zeros(1, 24, 2 + 5 * ((expected - 5) // 17), 2, 2)
+
+    class AudioVae:
+        def encode(self, samples: torch.Tensor) -> torch.Tensor:
+            assert samples.shape == (1, 3200, 2)
+            return torch.zeros(1, 32, 2, 4)
+
+    frames = np.zeros((available, 32, 32, 3), dtype=np.uint8)
+    frames[:, :, :, 0] = np.arange(available)[:, None, None]
+    audio = {"waveform": torch.zeros(1, 2, 3200), "sample_rate": 32000}
+    result: Any = MiniMaxH3ReferenceToVideo.execute(
+        clip=_Clip(),
+        vae=VideoVae(),
+        audio_vae=AudioVae(),
+        prompt="p",
+        width=32,
+        height=32,
+        length=158,
+        reference_optimization=Record("CodecOPSD", {"prune_ratio": 0.7}),
+        ref_images=Members(()),
+        ref_audios=Members(()),
+        ref_videos=Members((Item("ref_video_0", assemble_video(frames, fps=24)),)),
+        ref_video_audios=Members((Item("ref_video_audio_0", audio),)),
+        **({"hold_last_frame": True} if hold else {}),
+    )
+    block = result["positive"][0][1]["minimax_refs"][0]
+    assert (block["kind"], block["sparse_prune_ratio"]) == ("video_audio", 0.7)
+
+
 def test_reference_optimization_marks_video_blocks_only_when_chosen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

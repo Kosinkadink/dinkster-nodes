@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     AUDIO_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -96,7 +97,7 @@ def _video_size(w: int, h: int) -> tuple[int, int]:
     return width, height
 
 
-def _video_pixels(value: object, limit: int) -> Any:
+def _video_pixels(value: object, limit: int, hold_last_frame: bool) -> Any:
     import numpy as np
 
     rgb = bytearray()
@@ -108,6 +109,13 @@ def _video_pixels(value: object, limit: int) -> Any:
                 width, height = _video_size(vw, vh)
             rgb.extend(resized_rgb(frame[None], height, width, center=False).tobytes())
             count += 1
+    if hold_last_frame and 0 < count < limit:
+        # The loop selects only real frames before its cut. Fill the model window
+        # from the resized tail without reading ahead or repeating the soundtrack.
+        last = rgb[-height * width * 3 :]
+        for _ in range(limit - count):
+            rgb.extend(last)
+        count = limit
     if count < 5:
         raise ValueError("MiniMax H3 reference videos need at least 5 frames (~0.2s at 24 fps)")
     count -= (count - 5) % 17
@@ -180,6 +188,15 @@ class MiniMaxH3ReferenceToVideo(Node):
                     default="match",
                     widget=ComboWidget(("match", "max")),
                 ),
+                Input(
+                    "hold_last_frame",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    tooltip=(
+                        "Extend short video references to the model length with their last frame. "
+                        "Audio stays unchanged."
+                    ),
+                ),
                 Choice(
                     "reference_optimization",
                     default="none",
@@ -241,6 +258,7 @@ class MiniMaxH3ReferenceToVideo(Node):
         height: int,
         length: int,
         ref_image_size: str = "match",
+        hold_last_frame: bool = False,
         reference_optimization: Record | None = None,
         vae: Any = None,
         native_vae: Asset | None = None,
@@ -292,7 +310,7 @@ class MiniMaxH3ReferenceToVideo(Node):
                     pictures.append(guide_pixels(pixels[:1], th, tw, center=False))
             for member in ref_videos:
                 if member.value is not None:
-                    pictures.append(_video_pixels(member.value, frame_count))
+                    pictures.append(_video_pixels(member.value, frame_count, hold_last_frame))
             positive = reference_prompt(clip, native_vae, prompt, pictures, audio, ratio)
             return cls.outputs(positive=positive, LATENT=latent)
         initialize_inference_process()
@@ -332,7 +350,9 @@ class MiniMaxH3ReferenceToVideo(Node):
             soundtrack = (
                 ref_video_audios[position].value if position < len(ref_video_audios) else None
             )
-            pixels = materialize_image(image_input(_video_pixels(frames, frame_count)))
+            pixels = materialize_image(
+                image_input(_video_pixels(frames, frame_count, hold_last_frame))
+            )
             count, ch, cw = pixels.shape[:3]
             if soundtrack is not None:
                 items.append({"type": "audio"})
