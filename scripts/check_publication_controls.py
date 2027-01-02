@@ -37,7 +37,7 @@ def prepare_fixture(
     module.mkdir(parents=True)
     (module / "__init__.py").write_text("VALUE = 37\n", encoding="ascii")
     (library / "pyproject.toml").write_text(
-        '[project]\nname = "dinkster-dry-run-helpers"\nversion = "0.0.1"\n'
+        f'[project]\nname = "{HELPER}"\nversion = "0.0.1"\n'
         'requires-python = ">=3.12"\nlicense = "MIT"\n'
         '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
         '[tool.hatch.build.targets.wheel]\npackages = ["src/dinkster_dry_run_helpers"]\n',
@@ -99,7 +99,7 @@ def prepare_fixture(
     )
     locks = output / "locks"
     locks.mkdir()
-    helper = sources / "dinkster_dry_run_helpers-0.0.1-py3-none-any.whl"
+    helper = sources / f"{HELPER.replace('-', '_')}-0.0.1-py3-none-any.whl"
     for source in sorted(bases.glob("*/manifest.json")):
         base = read_base_manifest(source)
         destination = output / "bases" / base["variant"]
