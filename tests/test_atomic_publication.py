@@ -11,21 +11,24 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from dinkster_registry import Lockfile
 from dinkster_supervisor.environment_state import content_digest
 
 from dinkster.registries import NamedRegistry, RegistryPublishError
-from scripts import protected_publication
+from scripts import check_publication_controls, protected_publication
 from scripts import publish_official_set as publisher
-from scripts.check_publication_controls import prepare_fixture
+from scripts.check_publication_controls import CONSUMER, prepare_fixture
+from tests import test_protected_publication
 from tests.registry_fixtures import _serve_artifacts
 from tests.test_library_publication import _engine_and_base
-from tests.test_protected_publication import _registry
 
 
 @pytest.mark.skipif(
     os.name == "nt", reason="The publication journal requires POSIX directory fsync"
 )
-@pytest.mark.parametrize("failure", ["wrong-engine", "lost", "wrong-wheel", "rejected", "readback"])
+@pytest.mark.parametrize(
+    "failure", ["wrong-engine", "lost", "wrong-wheel", "rejected", "readback", "partial"]
+)
 def test_unconfirmed_set_is_not_resubmitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, request: pytest.FixtureRequest
 ) -> None:
@@ -33,8 +36,20 @@ def test_unconfirmed_set_is_not_resubmitted(
     monkeypatch.setenv("ATOMIC_TEST_TOKEN", "test-only")
     engine, bases = _engine_and_base(tmp_path)
     fixture = tmp_path / "fixture"
+    helper = "dinkster-pack-helpers"
+    if failure == "partial":
+        monkeypatch.setattr(check_publication_controls, "HELPER", helper)
+        monkeypatch.setattr(test_protected_publication, "HELPER", helper)
     prepare_fixture(bases, fixture)
-    files, _, activate = _registry(fixture)
+    files, _, activate = test_protected_publication._registry(fixture)
+    locks = list((fixture / "locks").glob("*.pack-lock.json"))
+    if failure == "partial":
+        activate(helper)
+        catalog = fixture / "sources/official-packs.lock"
+        packs = Lockfile.from_record_json(catalog.read_text()).packs
+        catalog.write_text(Lockfile.of([p for p in packs if p.pack == CONSUMER]).record_json())
+        locks = [path for path in locks if path.name.startswith(CONSUMER)]
+        next((fixture / "sources").glob("dinkster_pack_helpers-*.whl")).unlink()
     server = _serve_artifacts(files, [])
     request.addfinalizer(server.shutdown)
     endpoint = f"http://127.0.0.1:{server.server_port}"
@@ -44,7 +59,7 @@ def test_unconfirmed_set_is_not_resubmitted(
         engine,
         fixture / "sources",
         list((fixture / "bases").glob("*/manifest.json")),
-        list((fixture / "locks").glob("*.pack-lock.json")),
+        locks,
     )
     prepared = tmp_path / "prepared"
     proposal = publisher.publish_official_set(*inputs, prepared)["proposal"]
@@ -108,7 +123,7 @@ def test_unconfirmed_set_is_not_resubmitted(
             if failure == "wrong-wheel":
                 candidates[0]["artifactDigest"] = "blake3:" + "0" * 64
             set_id = str(uuid4())
-            if failure == "readback":
+            if failure in {"readback", "partial"}:
                 for candidate in candidates:
                     activate(candidate["packName"])
                 accepted.update(
@@ -146,6 +161,24 @@ def test_unconfirmed_set_is_not_resubmitted(
         with pytest.raises(RegistryPublishError, match="indexed engine"):
             publish("first")
         assert not posts and not (journal / "unconfirmed.json").exists()
+        return
+    if failure == "partial":
+        path = f"/v1/packs/{helper}/versions/0.0.1"
+        with monkeypatch.context() as patch:
+            patch.delitem(files, path)
+            with pytest.raises(RegistryPublishError, match="required provider is not active"):
+                publish("first")
+        assert (journal / "unconfirmed.json").is_file()
+        assert [m["packName"] for m in accepted["members"]] == [CONSUMER]
+        with monkeypatch.context() as patch:
+            patch.setitem(accepted["members"][0], "candidateId", str(uuid4()))
+            with pytest.raises(RegistryPublishError, match="identity changed"):
+                publish("different-receipt")
+        assert publish("resume") == dict(
+            proposal=proposal, setId=accepted["setId"], state="published", members=1
+        )
+        assert not (journal / "unconfirmed.json").exists()
+        assert len(posts) == 1
         return
     if failure == "readback":
         assert publish("first")["state"] == "published"

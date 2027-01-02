@@ -42,6 +42,8 @@ from scripts.build_official_packs import library_metadata
 from scripts.select_official_packs import published_versions, require_library_target
 from tools.upstream_node_prerequisites import verify_pack_prerequisites
 
+HELPER = "dinkster-pack-helpers"
+
 # Principals the registry records as publishing versions of publisher "dinkster": the
 # operator itself, and since the token change of Kosinkadink/comfy-vibe-station#734 the
 # account bound as that publisher's owner. The registry's public API does not expose the
@@ -278,7 +280,7 @@ def publish_official_packs(
                 if name in node_names:
                     raise ValueError(f"wheel.requires-pack: {pack.pack} requires node pack {name}")
                 # A consumer-only release still needs the public helper to be active.
-                if name in libraries or name == "dinkster-pack-helpers":
+                if name in libraries or name == HELPER:
                     if requirement.url:
                         raise ValueError("official library dependencies must use version ranges")
                     dependencies[pack.pack] += (PackDependency(name, str(requirement.specifier)),)
