@@ -31,7 +31,6 @@ from dinkster_api.v1 import (
 
 from .video_edits import TRIM_FIELDS, trim_controls, trim_video
 from .video_frames import (
-    FIT_RULES,
     FRAME_PARAMS,
     SELECTION_FIELDS,
     fitted_size,
@@ -75,12 +74,13 @@ def _window_replacement(source: str, prefix: str) -> ReplacementRule:
                 slot_variants={"unit": "time", "frames": "off"},
             )
         )
-    for pick, fit, output in product(
+    for pick, output in product(
         ("every-frame", "every-nth", "random", "evenly-spaced"),
-        (*FIT_RULES, "custom"),
         ("images", "latent"),
     ):
-        choices = {"pick": pick, "fit_to": fit, "load_as": output}
+        # Model fit changes no pins. Ship the default case so clients without
+        # choice transfer leave other model fits on their original valid node.
+        choices = {"pick": pick, "fit_to": "nothing", "load_as": output}
         conditions = [ReplacementPredicate.value_equals(prefix + k, v) for k, v in choices.items()]
         if prefix:
             conditions.append(ReplacementPredicate.value_equals("frames", "on"))
@@ -198,6 +198,10 @@ class LoadVideoPreview(Node):
                         {
                             "unfolded": True,
                             "compactPreset": "GetVideoFrames",
+                            "replacementChoices": {
+                                "dinkster.video.load_video": {"frames.fit_to": "frames.fit_to"},
+                                "dinkster.video.get_video_frames": {"frames.fit_to": "fit_to"},
+                            },
                             "fromInputs": True,
                             "videoEdits": True,
                             "singleRange": True,
