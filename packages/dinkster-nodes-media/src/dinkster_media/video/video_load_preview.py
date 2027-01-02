@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     Output,
     OutputRepresents,
     Record,
+    Section,
     TypeExpr,
     Use,
     effective_video_facts,
@@ -86,7 +87,7 @@ class LoadVideoPreview(Node):
                     unknown="Kept frames and rate available after running",
                     visible=Formula("frames == 'on'"),
                 ),
-                *trim_controls(label="Trim"),
+                Section("trim", label="Trim", collapsed=True, rows=trim_controls()),
                 Choice(
                     "frames",
                     label="Frame Selection",
