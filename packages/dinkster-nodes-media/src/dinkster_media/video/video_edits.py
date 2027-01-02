@@ -97,11 +97,10 @@ TRIM_FIELDS = {
 }
 
 
-def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
+def trim_controls() -> tuple[Choice, Input, State, State]:
     return (
         Choice(
             "unit",
-            label=label,
             options=(
                 Option(
                     "time",
