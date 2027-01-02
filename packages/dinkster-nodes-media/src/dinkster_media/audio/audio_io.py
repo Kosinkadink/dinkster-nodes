@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     AssetWidget,
     CustomWidgetDescriptor,
     FileReader,
+    Formula,
     Input,
     LocalAssetRef,
     MappingSource,
@@ -25,6 +26,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    OutputRepresents,
     ReplacementCase,
     ReplacementMigration,
     ReplacementRule,
@@ -82,7 +84,15 @@ class LoadAudio(Node):
                         ),
                     ),
                 ),
-                Output("AUDIO", _AUDIO, label="audio", preview=True),
+                Output(
+                    "AUDIO",
+                    _AUDIO,
+                    label="audio",
+                    preview=True,
+                    represents=OutputRepresents(
+                        "audio", "audio", when=Formula("start == 0 and duration == 0")
+                    ),
+                ),
                 Output("duration", TypeExpr.concrete(CORE_FLOAT)),
             ),
             replacements=tuple(
