@@ -1005,7 +1005,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-model-families"
-version = "0.0.1"
+version = "0.0.2"
 source = { editable = "packages/dinkster-nodes-model-families" }
 dependencies = [
     { name = "av" },
