@@ -239,7 +239,7 @@ def window_rows(
                 Input(
                     "max_output_frames",
                     _INT,
-                    label="Max output frames",
+                    label="max output frames",
                     tooltip=(
                         "Limit how many frames to keep after trimming. Random and evenly spaced "
                         "still sample across the full trim. Use 0 for no limit."

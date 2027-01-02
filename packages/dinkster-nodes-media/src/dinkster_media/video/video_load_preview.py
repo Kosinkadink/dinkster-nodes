@@ -161,7 +161,7 @@ class LoadVideoPreview(Node):
                 (
                     Section(
                         "range",
-                        label="Frame range at selected FPS",
+                        label="Frame Range at Selected FPS",
                         rows=(Use("start_frame"), Use("frame_count")),
                     ),
                     Use("pick"),
