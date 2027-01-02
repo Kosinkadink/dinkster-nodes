@@ -17,7 +17,7 @@ from dinkster_api.v1 import (
     image_input,
 )
 from dinkster_assets import LocalAssetRef, MountDef, MountTable, digest_file
-from dinkster_media.video.video_load import LoadVideo
+from dinkster_media.video.video_load_preview import LoadVideoPreview
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_values import video_source
 
@@ -84,19 +84,20 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     monkeypatch.setenv("DINKSTER_PACK_SCRATCH", str(tmp_path / "scratch"))
 
     with pytest.raises(AssetError, match="must be indexed"):
-        LoadVideo.execute(file=local)
+        LoadVideoPreview.execute(file=local)
     with pytest.raises(TypeError, match="AssetRef or LocalAssetRef"):
-        LoadVideo.execute(file=path)
+        LoadVideoPreview.execute(file=path)
     with pytest.raises(TypeError, match="AssetRef or LocalAssetRef"):
-        LoadVideo.execute(file=str(path))
+        LoadVideoPreview.execute(file=str(path))
 
     table.scan("video")
     selected = table.bind_name(path.name, "media/video")
     assert isinstance(selected, AssetRef)
-    loaded_from_local = LoadVideo.execute(file=local)["video"]
-    loaded = LoadVideo.execute(file=selected)["video"]
-    assert LoadVideo.execute(file=selected, frames=Record("off", {}))["video"] == loaded
-    assert LoadVideo.execute(file=loaded)["video"] == loaded
+    with use_needed_outputs(("video",)):
+        loaded_from_local = LoadVideoPreview.execute(file=local)["video"]
+        loaded = LoadVideoPreview.execute(file=selected)["video"]
+        assert LoadVideoPreview.execute(file=selected, frames=Record("off", {}))["video"] == loaded
+        assert LoadVideoPreview.execute(file=loaded)["video"] == loaded
     assert video_source(loaded_from_local).digest == selected.digest
     source = video_source(loaded)
     assert isinstance(source, AssetRef)
@@ -112,13 +113,15 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert not (tmp_path / "scratch").exists()
     assert path.read_bytes() == original
 
-    extracted = LoadVideo.execute(file=selected, frames=Record("on", {"start_frame": 1}))
+    extracted = LoadVideoPreview.execute(file=selected, frames=Record("window", {"start_frame": 1}))
     np.testing.assert_array_equal(
         image_input(extracted["frames"]["images"]), expected[1:].astype(np.float32) / 255
     )
     np.testing.assert_array_equal(disassemble_video(extracted["video"])["images"], expected[1:])
     with use_needed_outputs(("video", "frames.fps", "frames.frame_count")):
-        metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))
+        metadata = LoadVideoPreview.execute(
+            file=selected, frames=Record("window", {"frame_count": 1})
+        )
     assert set(metadata["frames"]) == {"fps", "frame_count"}
     assert metadata["frames"]["frame_count"] == 1
 
@@ -133,7 +136,7 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
             / 65535
         )
     assert not np.array_equal(ffmpeg_expected, expected.astype(np.float32) / 255)
-    ffmpeg_frames = LoadVideo.execute(
+    ffmpeg_frames = LoadVideoPreview.execute(
         file=selected, frames=Record("on", {"method": "bicubic (ffmpeg)"})
     )
     np.testing.assert_array_equal(image_input(ffmpeg_frames["frames"]["images"]), ffmpeg_expected)
@@ -143,7 +146,58 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
 
     path.write_bytes(original + b"changed")
     with pytest.raises(AssetIntegrityError):
-        LoadVideo.execute(file=selected)
+        LoadVideoPreview.execute(file=selected)
+
+
+def test_video_imports_share_one_loader_and_preserve_connections() -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_media.video import NODES
+    from dinkster_schema import build_schemas
+
+    schemas = build_schemas(NODES)
+    loader = "dinkster.video.load_video_preview"
+    assert {"dinkster.video.load_video", "dinkster.video.get_video_frames"}.isdisjoint(schemas)
+    graph = Graph(
+        {
+            "clip": GraphNode("LoadVideo", {"file": "clip.mp4"}),
+            "frames": GraphNode(
+                "dinkster.video.get_video_frames",
+                {"video": Link("clip", "VIDEO")},
+                slot_variants={"fit_to": "MiniMax H3", "pick": "every-frame", "load_as": "images"},
+            ),
+            "vhs": GraphNode(
+                "VHS_LoadVideoFFmpeg",
+                {
+                    "video": "second.mp4",
+                    "start_time": Link("offset", "FLOAT"),
+                    "vae": Link("encoder", "VAE"),
+                    "frame_load_cap": 17,
+                    "format": "H3",
+                },
+            ),
+            "sink": GraphNode(
+                "test.sink",
+                {
+                    "image": Link("frames", "images"),
+                    "latent": Link("vhs", "IMAGE"),
+                    "video": Link("vhs", "video_info"),
+                    "audio": Link("vhs", "audio"),
+                },
+            ),
+        }
+    )
+    nodes = migrate_node_replacements(graph, schemas).nodes
+    assert all(nodes[key].node_type == loader for key in ("clip", "frames", "vhs"))
+    assert nodes["frames"].inputs["file"] == Link("clip", "video")
+    assert nodes["frames"].slot_variants["frames.fit_to"] == "MiniMax H3"
+    assert nodes["vhs"].inputs["unit.start_time"] == Link("offset", "FLOAT")
+    assert nodes["vhs"].inputs["frames.load_as.vae"] == Link("encoder", "VAE")
+    assert nodes["sink"].inputs == {
+        "image": Link("frames", "frames.images"),
+        "latent": Link("vhs", "frames.load_as.latent"),
+        "video": Link("vhs", "video"),
+        "audio": Link("vhs", "frames.audio"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -198,17 +252,13 @@ def test_video_import_preserves_model_fit(
         if expected is None or ("FFmpeg" in source and width == "wired" and saved != "None"):
             assert migrated.nodes["load"] == original
             continue
-        assert migrated.nodes["load"].node_type == "dinkster.video.load_video"
-        if "FFmpeg" in source and start:
-            frames = next(
-                node
-                for node in migrated.nodes.values()
-                if node.node_type == "dinkster.video.get_video_frames"
-            )
-            prefix = ""
-        else:
-            frames = migrated.nodes["load"]
-            prefix = "frames."
+        assert len(migrated.nodes) == 1
+        frames = migrated.nodes["load"]
+        assert frames.node_type == "dinkster.video.load_video_preview"
+        assert frames.slot_variants["frames"] == "window"
+        if "FFmpeg" in source:
+            assert frames.inputs["unit.start_time"] == start
+        prefix = "frames."
         if "FFmpeg" in source and (not width or width == "wired"):
             assert frames.slot_variants[prefix + "fit_to"] == "custom"
             assert frames.inputs[prefix + "fit_to.size_multiple"] == 1

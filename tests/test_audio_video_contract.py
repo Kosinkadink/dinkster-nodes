@@ -30,7 +30,7 @@ from dinkster_assets import (
 )
 from dinkster_assets.audio import bind_audio_value, register_audio_value_type
 from dinkster_assets.value import bind_video_value
-from dinkster_media.video.video_frames import GetVideoFrames
+from dinkster_media.video.video_frames import window_outputs
 from dinkster_protocol import Invocation
 from dinkster_schema import elaborate
 from dinkster_values import (
@@ -144,7 +144,7 @@ def decoded_audio_samples(monkeypatch, tmp_path):
 
 @pytest.fixture
 def extract_audio():
-    return lambda video: GetVideoFrames.execute(video=video)["audio"]
+    return lambda video: window_outputs(video=video)["audio"]
 
 
 @pytest.mark.parametrize("concat", [False, True])
@@ -241,7 +241,7 @@ def test_extraction_binding_preserves_standalone_silent_video_above_inline_limit
     with pytest.raises(AssetError, match="DINKSTER_ASSET_VAULT"):
         bind_video_value(video)
     assert bind_video_value(video, for_audio_extraction=True)["source"] is data
-    assert GetVideoFrames.execute(video=video)["audio"] is ABSENT
+    assert window_outputs(video=video)["audio"] is ABSENT
     assert decoded_audio_samples == []
 
 

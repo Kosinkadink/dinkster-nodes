@@ -198,8 +198,7 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
 def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> None:
     torch = pytest.importorskip("torch")
     from dinkster_api.v1 import Record, assemble_video
-    from dinkster_media.video.video_frames import GetVideoFrames
-    from dinkster_media.video.video_load import LoadVideo
+    from dinkster_media.video.video_load_preview import LoadVideoPreview
     from dinkster_values import edited_image_from_array
 
     initialize_inference_process()
@@ -249,23 +248,19 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
             assert not result["samples"].requires_grad
         video = assemble_video(stored[:count].numpy(), fps=12)
         options = {"load_as": Record("latent", {"vae": vae})}
-        for result in (
-            GetVideoFrames.execute(video=video, load_as=options["load_as"]),
-            LoadVideo.execute(file=video, frames=Record("on", options))["frames"],
-        ):
-            samples = cast(Any, result)["load_as"]["latent"]["samples"]
-            torch.testing.assert_close(samples, expected[:count], rtol=0, atol=0)
+        result = LoadVideoPreview.execute(file=video, frames=Record("on", options))["frames"]
+        samples = cast(Any, result)["load_as"]["latent"]["samples"]
+        torch.testing.assert_close(samples, expected[:count], rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("loader", ("encode", "load", "frames"))
+@pytest.mark.parametrize("loader", ("encode", "load"))
 def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
     monkeypatch: pytest.MonkeyPatch,
     loader: str,
 ) -> None:
     torch = pytest.importorskip("torch")
     from dinkster_api.v1 import Record, assemble_video
-    from dinkster_media.video.video_frames import GetVideoFrames
-    from dinkster_media.video.video_load import LoadVideo
+    from dinkster_media.video.video_load_preview import LoadVideoPreview
     from dinkster_schema import use_reporter
 
     initialize_inference_process()
@@ -283,11 +278,8 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
             return VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"]
         video = assemble_video(pixels.numpy(), fps=12)
         load_as = Record("latent", {"vae": vae})
-        if loader == "load":
-            result = LoadVideo.execute(file=video, frames=Record("on", {"load_as": load_as}))
-            return cast(Any, result)["frames"]["load_as"]["latent"]
-        result = GetVideoFrames.execute(video=video, load_as=load_as)
-        return cast(Any, result)["load_as"]["latent"]
+        result = LoadVideoPreview.execute(file=video, frames=Record("on", {"load_as": load_as}))
+        return cast(Any, result)["frames"]["load_as"]["latent"]
 
     with torch.inference_mode():
         expected = torch.cat(

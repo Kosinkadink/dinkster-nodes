@@ -18,22 +18,15 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     AssetRef,
     AssetWidget,
-    Choice,
     FileReader,
     Input,
     LocalAssetRef,
     MappingSource,
-    Node,
-    NodeSchema,
     NumberWidget,
-    Option,
     Output,
-    OutputRepresents,
     Record,
     ReplacementCase,
-    ReplacementLink,
     ReplacementMigration,
-    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     SourceFilenameSpec,
@@ -43,10 +36,10 @@ from dinkster_api.v1 import (
     coerce_video,
 )
 
-from .video_frames import FIT_RULES, frame_estimates, frame_outputs, window_outputs, window_rows
+from .video_frames import FIT_RULES, LOADER, window_outputs
 
 
-def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
+def vhs_load_rules() -> tuple[ReplacementRule, ...]:
     rules: list[ReplacementRule] = []
     for source in (
         "VHS_LoadVideo",
@@ -57,52 +50,39 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim, every, model, vae, unchanged_size in product(
-            (False, True) if ffmpeg else (False,),
+        for every, model, vae, unchanged_size in product(
             (True,) if ffmpeg else (True, False),
             ("None", "AnimateDiff", "Mochi", "LTXV", "Hunyuan", "Cosmos", "Wan", "H3"),
             (False, True),
             (False, True) if ffmpeg else (False,),
         ):
-            nodes: dict[str, ReplacementNode] = {}
-            links: list[ReplacementLink] = []
             inputs: dict[str, MappingSource] = {}
-            variants = {"frames": "off" if trim else "on"}
-            window = "window:" if trim else "frames."
-            inputs[window + "method"] = MappingSource.constant(
+            variants = {"unit": "time", "frames": "window"}
+            inputs["frames.method"] = MappingSource.constant(
                 "bicubic (ffmpeg)" if ffmpeg else "lanczos"
             )
-            variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
+            variants["frames.fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
             if unchanged_size:
-                _, step, extra = FIT_RULES[variants[window + "fit_to"]]
-                variants[window + "fit_to"] = "custom"
-                inputs[window + "fit_to.size_multiple"] = MappingSource.constant(1)
-                inputs[window + "fit_to.frame_step"] = MappingSource.constant(step)
-                inputs[window + "fit_to.frame_extra"] = MappingSource.constant(extra)
-            variants[window + "pick"] = "every-frame" if every else "every-nth"
-            variants[window + "load_as"] = "latent" if vae else "images"
+                _, step, extra = FIT_RULES[variants["frames.fit_to"]]
+                variants["frames.fit_to"] = "custom"
+                inputs["frames.fit_to.size_multiple"] = MappingSource.constant(1)
+                inputs["frames.fit_to.frame_step"] = MappingSource.constant(step)
+                inputs["frames.fit_to.frame_extra"] = MappingSource.constant(extra)
+            variants["frames.pick"] = "every-frame" if every else "every-nth"
+            variants["frames.load_as"] = "latent" if vae else "images"
             if vae:
-                inputs[window + "load_as.vae"] = MappingSource.copy("vae")
+                inputs["frames.load_as.vae"] = MappingSource.copy("vae")
             if not path:
                 inputs["file"] = MappingSource.copy("video")
-            if trim:
-                nodes["trim"] = ReplacementNode.build("dinkster.video.trim_video")
-                nodes["window"] = ReplacementNode.build("dinkster.video.get_video_frames")
-                variants["trim:unit"] = "time"
-                inputs["trim:unit.start_time"] = MappingSource.copy("start_time")
-                links.extend(
-                    (
-                        ReplacementLink("video", "trim:video"),
-                        ReplacementLink("trim:video", "window:video"),
-                    )
-                )
+            if ffmpeg:
+                inputs["unit.start_time"] = MappingSource.copy("start_time")
             for old, new in (
                 ("force_rate", "fps"),
                 ("custom_width", "width"),
                 ("custom_height", "height"),
                 ("frame_load_cap", "frame_count"),
             ):
-                inputs[window + new] = MappingSource.copy(old)
+                inputs["frames." + new] = MappingSource.copy(old)
             if not ffmpeg:
                 inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
                 if not every:
@@ -169,30 +149,19 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                         ),
                     )
                 )
-            if ffmpeg and not trim:
-                conditions.extend(
-                    (
-                        ReplacementPredicate.value_equals("start_time", 0),
-                        ReplacementPredicate.not_(
-                            ReplacementPredicate.input_connected("start_time")
-                        ),
-                    )
-                )
             warning = "The file must be chosen again." if path else ""
             if ffmpeg:
                 warning = (warning + " The transparency mask was not kept.").strip()
             cases.append(
                 ReplacementCase.build(
-                    "dinkster.video.load_video",
+                    LOADER,
                     when=ReplacementPredicate.all_of(*conditions),
-                    nodes=nodes,
                     slot_variants=variants,
                     inputs=inputs,
-                    links=links,
                     outputs={
-                        window + ("load_as.latent" if vae else "images"): "IMAGE",
-                        window + "audio": "audio",
-                        ("window:video" if trim else "video"): "video_info",
+                        ("frames.load_as.latent" if vae else "frames.images"): "IMAGE",
+                        "frames.audio": "audio",
+                        "video": "video_info",
                         **({"frames.frame_count": "frame_count"} if not ffmpeg else {}),
                     },
                     warning=warning,
@@ -283,7 +252,7 @@ def video_file() -> Input:
         label="video",
         widget=AssetWidget(kind="media/video", accept=("video/*", "image/gif"), allow_upload=True),
         source_filename=SourceFilenameSpec("media/video", "input"),
-        file_reader=FileReader("dinkster.video.load_video_preview", "file", "video"),
+        file_reader=FileReader(LOADER, "file", "video"),
     )
 
 
@@ -295,77 +264,20 @@ def load_source(file: object) -> dict[str, object]:
     raise TypeError("file must be an AssetRef or LocalAssetRef, or a VIDEO")
 
 
-class LoadVideo(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.video.load_video",
-            display_name="Load Video",
-            search_visibility="hidden",
-            category="video",
-            derived=frame_estimates("file", "frames."),
-            search_terms=("video file", "VHS_LoadVideo", "VHS_LoadVideoPath", "LoadVideo"),
-            body=(
-                video_file(),
-                Choice(
-                    "frames",
-                    default="off",
-                    options=(
-                        Option("off", rows=()),
-                        Option(
-                            "on",
-                            rows=(
-                                *window_rows("file"),
-                                *frame_outputs(),
-                            ),
-                        ),
-                    ),
-                ),
-                Output(
-                    "video",
-                    TypeExpr.concrete(VIDEO_TYPE),
-                    preview=True,
-                    represents=OutputRepresents(input="file", rendition="video"),
-                ),
-            ),
-            replacements=(
-                *_vhs_load_rules(),
-                ReplacementRule(
-                    from_type="LoadVideo",
-                    cases=(
-                        ReplacementCase.build(
-                            "dinkster.video.load_video",
-                            slot_variants={"frames": "off"},
-                            inputs={"file": MappingSource.copy("file")},
-                            outputs={"video": "VIDEO"},
-                        ),
-                    ),
-                ),
-            ),
-        )
-        return schema
-
-    @classmethod
-    def execute(cls, *, file: object, frames: Record | None = None) -> Mapping[str, object]:
-        value = load_source(file)
-        if frames is None or frames.key == "off":
-            return cls.outputs(video=value)
-        return cls.outputs(**load_frames(value, frames))
-
-
-def load_frames(value: object, frames: Record, *, edited: bool = False) -> dict[str, object]:
+def load_frames(value: object, frames: Record) -> dict[str, object]:
     load_as = cast(Record | None, frames.get("load_as"))
     if frames.key == "off":
         frames = Record("off", {})
     pick = cast(Record | None, frames.get("pick"))
-    limit = cast(int, frames.get("max_output_frames" if edited else "frame_count", 0))
-    if edited and limit and pick is not None and pick.key in ("evenly-spaced", "random"):
+    window = frames.key == "window"
+    limit = cast(int, frames.get("frame_count" if window else "max_output_frames", 0))
+    if not window and limit and pick is not None and pick.key in ("evenly-spaced", "random"):
         # Sample across the full cut, not just its first `limit` source frames.
         pick = Record(pick.key, {**pick, "count": min(limit, cast(int, pick["count"]))})
         limit = 0
     outputs = window_outputs(
         value,
-        start_frame=0 if edited else cast(int, frames.get("start_frame", 0)),
+        start_frame=cast(int, frames.get("start_frame", 0)) if window else 0,
         frame_count=limit,
         pick=pick,
         fps=cast(float, frames.get("fps", 0.0)),

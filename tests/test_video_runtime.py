@@ -54,8 +54,7 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
     from dinkster_engine import Engine
     from dinkster_graph import Graph, GraphNode, Link
     from dinkster_media.video import register_types
-    from dinkster_media.video.video_frames import GetVideoFrames
-    from dinkster_media.video.video_load import LoadVideo
+    from dinkster_media.video.video_load_preview import LoadVideoPreview
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_values import register_core_types
     from dinkster_video_runtime import disassemble_video
@@ -74,7 +73,7 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
         registry = TypeRegistry()
         register_core_types(registry)
         register_types(registry)
-        nodes = (LoadVideo, GetVideoFrames)
+        nodes = (LoadVideoPreview,)
         engine = Engine(
             schemas=build_schemas(nodes),
             registry=registry,
@@ -84,20 +83,30 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
         graph = Graph(
             nodes={
                 "source": GraphNode(
-                    "dinkster.video.load_video",
+                    "dinkster.video.load_video_preview",
                     {"file": asset.to_wire()},
-                    slot_variants={"frames": "off"},
+                    slot_variants={"unit": "time", "frames": "off"},
                 ),
                 "frames": GraphNode(
-                    "dinkster.video.get_video_frames",
-                    {"video": Link("source", "video"), "start_frame": 3, "frame_count": 5},
-                    slot_variants={"pick": "every-frame", "fit_to": "nothing", "load_as": "images"},
+                    "dinkster.video.load_video_preview",
+                    {
+                        "file": Link("source", "video"),
+                        "frames.start_frame": 3,
+                        "frames.frame_count": 5,
+                    },
+                    slot_variants={
+                        "unit": "time",
+                        "frames": "window",
+                        "frames.pick": "every-frame",
+                        "frames.fit_to": "nothing",
+                        "frames.load_as": "images",
+                    },
                 ),
             }
         )
-        result = await engine.run(graph, ["frames"], requested_outputs={"frames": ["fps"]})
+        result = await engine.run(graph, ["frames"], requested_outputs={"frames": ["frames.fps"]})
         frames = result.outputs["frames"]
-        assert frames["fps"].resolve() == 10.0
+        assert frames["frames.fps"].resolve() == 10.0
         pictures = cast(np.ndarray, disassemble_video(frames["video"].resolve())["images"])
         assert pictures.shape == (5, 32, 64, 3)
         np.testing.assert_allclose(pictures[:, 0, 0, 0], [30, 40, 50, 60, 70], atol=2)
@@ -125,23 +134,25 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
                 Invocation(
                     invocation_id="frames",
                     node_id="frames",
-                    node_type="dinkster.video.get_video_frames",
-                    inputs={"video": registry.wrap(VIDEO_TYPE, trimmed)},
+                    node_type="dinkster.video.load_video_preview",
+                    inputs={"file": registry.wrap(VIDEO_TYPE, trimmed)},
                     effective_schema=elaborate(
-                        worker.schemas["dinkster.video.get_video_frames"],
+                        worker.schemas["dinkster.video.load_video_preview"],
                         (),
                         slot_variants={
-                            "pick": "every-frame",
-                            "fit_to": "nothing",
-                            "load_as": "images",
+                            "unit": "time",
+                            "frames": "on",
+                            "frames.pick": "every-frame",
+                            "frames.fit_to": "nothing",
+                            "frames.load_as": "images",
                         },
                     ),
                 )
             )
             assert frames.error is None
             assert frames.outputs is not None
-            assert frames.outputs["frame_count"].resolve() == 10
-            return cast(np.ndarray, image_input(frames.outputs["images"].resolve()))
+            assert frames.outputs["frames.frame_count"].resolve() == 10
+            return cast(np.ndarray, image_input(frames.outputs["frames.images"].resolve()))
 
         expected = await run(InProcessWorker(build_node_types(NODES), registry))
         diagnostics: list[BoundaryDiagnostic] = []
@@ -224,12 +235,14 @@ def test_video_imports_preserve_consecutive_frames(
                 **(
                     {
                         "frames": GraphNode(
-                            "dinkster.video.get_video_frames",
-                            {"video": Link("imported", "video")},
+                            "dinkster.video.load_video_preview",
+                            {"file": Link("imported", "video")},
                             slot_variants={
-                                "pick": "every-frame",
-                                "fit_to": "nothing",
-                                "load_as": "images",
+                                "unit": "time",
+                                "frames": "on",
+                                "frames.pick": "every-frame",
+                                "frames.fit_to": "nothing",
+                                "frames.load_as": "images",
                             },
                         )
                     }
@@ -241,8 +254,8 @@ def test_video_imports_preserve_consecutive_frames(
         graph = migrate_node_replacements(graph, schemas)
         target = "frames" if strategy else "imported"
         result = await engine.run(graph, [target])
-        actual = image_input(result.outputs[target]["images"].resolve())
+        actual = image_input(result.outputs[target]["frames.images"].resolve())
         np.testing.assert_array_equal(actual, expected)
-        assert result.outputs[target]["fps"].resolve() == 10
+        assert result.outputs[target]["frames.fps"].resolve() == 10
 
     run_scenario(scenario())
