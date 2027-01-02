@@ -29,6 +29,7 @@ from tools import submit_upstream_nodes as intake
         "closed-report",
         "merged-report",
         "oversize",
+        "paged",
         "new",
     ],
 )
@@ -44,6 +45,8 @@ def test_pack_sync_preserves_inventory_and_review_decisions(monkeypatch, scenari
         old_body += f"\nhttps://github.com/Comfy-Org/ComfyUI/commit/{upstream}"
     if scenario == "oversize":
         old_body += "x" * 60_000
+    if scenario == "paged":
+        old_body += "x" * 58_000
     item = {
         "number": 42,
         "html_url": "https://example.test/42",
@@ -80,10 +83,13 @@ def test_pack_sync_preserves_inventory_and_review_decisions(monkeypatch, scenari
         pages = [pages[0]]
     writes = []
     views = 0
+    comments = []
 
     def gh(*args, data=None):
         nonlocal views
         if args[:3] == ("api", "--paginate", "--slurp"):
+            if "/issues/42/comments" in args[-1]:
+                return [comments[:1], comments[1:]]
             return pages
         if args[:2] == ("pr", "view"):
             views += 1
@@ -91,16 +97,20 @@ def test_pack_sync_preserves_inventory_and_review_decisions(monkeypatch, scenari
                 detail["headRefOid"] = "e" * 40
             return deepcopy(detail)
         writes.append((args, data))
+        assert data is not None
+        if args[-1].endswith("/pulls/42"):
+            detail["body"] = item["body"] = data["body"]
         if "/git/refs/heads/" in args[-1]:
-            assert data is not None
             assert data["force"] is False
             detail["headRefOid"] = data["sha"]
 
     def api(path, data):
         writes.append((path, data))
+        if path == "issues/42/comments":
+            comments.append({**data, "user": {"login": "github-actions[bot]"}})
         if path == "git/trees":
             assert data["base_tree"] == "human-tree"
-            return {"sha": "human-tree" if scenario == "unchanged" else "new-tree"}
+            return {"sha": "human-tree" if scenario in {"unchanged", "paged"} else "new-tree"}
         if path == "git/commits":
             assert data["parents"] == ["c" * 40]
             return {"sha": "d" * 40}
@@ -131,6 +141,21 @@ def test_pack_sync_preserves_inventory_and_review_decisions(monkeypatch, scenari
             "consolidation": "keep",
         }
     ]
+    if scenario == "paged":
+        rows = [{**rows[0], "name": f"Node{i}"} for i in range(61)]
+        assert intake.submit_pack(Path("."), "image", rows, result) == item["html_url"]
+        assert len(comments) == 2 and "Node60" in comments[1]["body"]
+        assert "Human introduction\nOldNode report" in item["body"]
+        assert item["body"].endswith("Human review notes" + "x" * 58_000)
+        assert all(len(entry["body"].encode()) <= 60_000 for entry in [item, *comments])
+        comments[0]["body"] += "\nHuman annotation"
+        writes.clear()
+        assert intake.submit_pack(Path("."), "image", rows, result) == item["html_url"]
+        assert [path for path, _ in writes] == ["git/trees"]
+        item["state"] = "closed"
+        with pytest.raises(intake.ProposalRefused, match="proposal was closed"):
+            intake.submit_pack(Path("."), "image", rows, result)
+        return
     errors = {
         "duplicates": "multiple open proposals",
         "ready": "review state changed",
