@@ -86,7 +86,7 @@ class LoadVideoPreview(Node):
                     unknown="Kept frames and rate available after running",
                     visible=Formula("frames == 'on'"),
                 ),
-                *trim_controls(label="Trim"),
+                *trim_controls(preview=True),
                 Choice(
                     "frames",
                     label="Frame Selection",

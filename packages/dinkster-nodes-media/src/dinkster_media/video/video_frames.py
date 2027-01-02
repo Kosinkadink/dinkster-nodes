@@ -186,6 +186,7 @@ def window_rows(
             _INT,
             default=0,
             label="start frame",
+            tooltip="First frame to consider after converting to the chosen fps. Count from 0.",
             automatic=Formula("0"),
             widget=NumberWidget(min=0, step=1),
         ),
@@ -194,6 +195,10 @@ def window_rows(
             _INT,
             default=0,
             label="frame count",
+            tooltip=(
+                "Use 0 for the rest. Every nth counts kept frames. Random and evenly spaced "
+                "pick from this many frames starting at the start frame."
+            ),
             automatic_fallback_safe=True,
             automatic=Formula(
                 f"ceil(max(0, ceil(frames({source}) * "
@@ -237,6 +242,10 @@ def window_rows(
                     "max_output_frames",
                     _INT,
                     label="Max output frames",
+                    tooltip=(
+                        "Limit how many frames to keep after trimming. Random and evenly spaced "
+                        "still sample across the full trim. Use 0 for no limit."
+                    ),
                     default=0,
                     required=False,
                     widget=NumberWidget(min=0, step=1, special={0: "unlimited"}),
@@ -249,6 +258,7 @@ def window_rows(
             "fps",
             _FLOAT,
             default=0.0,
+            tooltip="Resample before picking frames. Use 0 to keep the source frame rate.",
             # Match a wired edit: a positive rate requests timestamp
             # resampling even when it equals the file's nominal rate.
             automatic=Formula("0" if edited else f"fps({source})"),

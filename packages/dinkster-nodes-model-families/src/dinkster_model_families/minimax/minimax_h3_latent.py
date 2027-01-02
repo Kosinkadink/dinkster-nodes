@@ -126,8 +126,9 @@ class EmptyMiniMaxH3LatentAV(Node):
                     default=124,
                     widget=NumberWidget(min=5, max=3600, step=17),
                     tooltip=(
-                        "Frame count at 24 fps, snapped up to the model's 17k+5 grid "
-                        "(124 = ~5s; trained range is ~124-362, longer is untested)"
+                        "Frames at 24 fps. H3 rounds up to the next valid count "
+                        "(5 plus a multiple of 17). For example, 120 becomes 124 "
+                        "frames, about 5.17 seconds."
                     ),
                 ),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),

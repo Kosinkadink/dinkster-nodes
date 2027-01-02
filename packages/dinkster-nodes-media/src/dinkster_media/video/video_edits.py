@@ -105,11 +105,17 @@ TRIM_FIELDS = {
 }
 
 
-def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
+def trim_controls(*, preview: bool = False) -> tuple[Choice, Input, State, State]:
+    strict_help = (
+        "On: stop with an error if the requested trim extends past the end. "
+        "Off: keep just the remaining frames."
+    )
+    if not preview:
+        strict_help += " For video made directly from images, time trims must fit either way."
     return (
         Choice(
             "unit",
-            label=label,
+            label="Trim" if preview else "",
             options=(
                 Option(
                     "time",
@@ -119,14 +125,14 @@ def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
                             _FLOAT,
                             default=0.0,
                             widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
-                            tooltip="Start time in seconds",
+                            tooltip="Start in seconds. Use -2 to start 2 seconds before the end.",
                         ),
                         Input(
                             "duration",
                             _FLOAT,
                             default=0.0,
                             widget=NumberWidget(min=0.0, step=0.01),
-                            tooltip="Duration in seconds, or 0 for the rest of the video",
+                            tooltip="Seconds to keep from the start time. Use 0 to keep the rest.",
                         ),
                     ),
                 ),
@@ -139,14 +145,17 @@ def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
                             _INT,
                             default=0,
                             widget=NumberWidget(min=0, max=10_000_000, step=1),
-                            tooltip="The first frame kept, counting from 0",
+                            tooltip=(
+                                "The first frame is 0. With strict duration off, a start past "
+                                "the end selects the last frame."
+                            ),
                         ),
                         Input(
                             "frame_count",
                             _INT,
                             default=0,
                             widget=NumberWidget(min=0, max=10_000_000, step=1),
-                            tooltip="Frames kept, or 0 for the rest of the video",
+                            tooltip="Count includes the start frame. Use 0 to keep the rest.",
                         ),
                     ),
                 ),
@@ -175,7 +184,7 @@ def trim_controls(*, label: str = "") -> tuple[Choice, Input, State, State]:
             _BOOLEAN,
             default=False,
             widget=BooleanWidget(label_on="on", label_off="off"),
-            tooltip="Stop the run when the video is too short for the window.",
+            tooltip=strict_help,
         ),
         State("last_duration", _FLOAT, part_of_run=False),
         State("last_fps", _FLOAT, part_of_run=False),
