@@ -702,6 +702,7 @@ class LoadImages(Node):
                             "include_subfolders",
                             _BOOL,
                             default=False,
+                            tooltip="On: include nested folders. Off: load only this folder.",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
@@ -869,6 +870,10 @@ class SaveImage(Node):
                                     "lossless",
                                     _BOOL,
                                     default=False,
+                                    tooltip=(
+                                        "On: preserve pixel detail in WebP. Off: use quality to "
+                                        "trade detail for a smaller file."
+                                    ),
                                     widget=BooleanWidget(label_on="on", label_off="off"),
                                 ),
                             ),
@@ -903,6 +908,11 @@ class SaveImage(Node):
                                     "workflow",
                                     _BOOL,
                                     default=True,
+                                    tooltip=(
+                                        "On: include the workflow and prompt in the image when "
+                                        "available. Off: omit them. Settings text and extra "
+                                        "fields can still reveal your prompt."
+                                    ),
                                     widget=BooleanWidget(label_on="on", label_off="off"),
                                 ),
                                 *_settings_rows(),

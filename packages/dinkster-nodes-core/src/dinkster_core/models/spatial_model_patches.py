@@ -253,6 +253,11 @@ class HyperTile(Node):
                                 "tile_size",
                                 _INT,
                                 default=256,
+                                tooltip=(
+                                    "Target minimum tile edge in pixels. Values below 32 use 32. "
+                                    "HyperTile rounds down to a multiple of 8, then chooses "
+                                    "tiles that divide the attention grid evenly."
+                                ),
                                 widget=NumberWidget(min=1, max=2048),
                             ),
                             Input(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -70,7 +71,13 @@ class SeedVR2TemporalChunk(Node):
             search_terms=("seedvr2", "split", "chunk", "temporal", "video upscale", "rebatch"),
             body=(
                 Input("latent", _LATENT, tooltip="The VAE-encoded SeedVR2 latent to split."),
-                _integer("temporal_overlap", 0, 0, _MAX_FRAMES),
+                replace(
+                    _integer("temporal_overlap", 0, 0, _MAX_FRAMES),
+                    tooltip=(
+                        "Latent frames shared by adjacent chunks. Limited to one less than "
+                        "the chunk length. Connect the resulting overlap to Merge."
+                    ),
+                ),
                 Choice(
                     "chunking_mode",
                     options=(
@@ -168,6 +175,10 @@ class SeedVR2TemporalMerge(Node):
                     "temporal_overlap",
                     _INT,
                     default=0,
+                    tooltip=(
+                        "Use the overlap from Split to crossfade shared latent frames once. "
+                        "Zero joins chunks without blending."
+                    ),
                     widget=NumberWidget(min=0, max=_MAX_FRAMES),
                     pin_first=True,
                 ),

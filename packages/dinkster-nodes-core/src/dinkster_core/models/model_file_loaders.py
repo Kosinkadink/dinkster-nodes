@@ -473,6 +473,10 @@ class UNETLoader(Node):
                                 TypeExpr.concrete(CORE_BOOLEAN),
                                 default=False,
                                 label="Keep GGUF patches on device",
+                                tooltip=(
+                                    "On: keep prepared patches on the GPU to avoid repeated "
+                                    "transfers. Off: save GPU memory by loading them as needed."
+                                ),
                                 visible=Formula(
                                     "known(filename(unet_name)) and "
                                     'endswith(lower(filename(unet_name)), ".gguf")'

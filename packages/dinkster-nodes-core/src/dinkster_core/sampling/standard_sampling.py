@@ -82,7 +82,35 @@ _LEFTOVER = Input(
     "return_with_leftover_noise",
     _BOOLEAN,
     default=False,
+    tooltip=(
+        "When stopping early, turn on to keep the scheduled noise for another pass. "
+        "Off: finish the last selected step at zero noise."
+    ),
     widget=BooleanWidget(label_on="on", label_off="off"),
+)
+_SAMPLING_RANGE = (
+    replace(
+        _combo("add_noise", ("enable", "disable")),
+        tooltip=(
+            "Enable to start with seeded noise. Disable to continue a noisy latent "
+            "without adding a second layer of noise."
+        ),
+    ),
+    replace(
+        _integer("start_at_step", 0, 0, 10_000),
+        tooltip=(
+            "Skip this many steps. To continue a pass that ended at 10, start at 10 "
+            "with the same schedule and disable added noise."
+        ),
+    ),
+    replace(
+        _integer("end_at_step", 10_000, 0, 10_000),
+        tooltip=(
+            "Stop at this point in the schedule. Starting at 5 and ending at 10 takes five steps. "
+            "A value beyond the schedule runs to the end."
+        ),
+    ),
+    _LEFTOVER,
 )
 _LEFTOVER_VALUE = MappingSource.from_value(
     _LEFTOVER.id, ValueTransform.enum_rename({"disable": False, "enable": True})
@@ -121,10 +149,7 @@ class PrepareSampling(Node):
                 Input(
                     "denoise", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0, step=0.01)
                 ),
-                _combo("add_noise", ("enable", "disable")),
-                _integer("start_at_step", 0, 0, 10_000),
-                _integer("end_at_step", 10_000, 0, 10_000),
-                _LEFTOVER,
+                *_SAMPLING_RANGE,
                 Output("prepared_model", _MODEL),
                 Output("noise", _NOISE),
                 Output("sampler", _SAMPLER),
@@ -440,26 +465,7 @@ class KSamplerAdvanced(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    rows=(
-                        Input(
-                            "add_noise",
-                            _COMBO,
-                            widget=ComboWidget((ComboOption("enable"), ComboOption("disable"))),
-                        ),
-                        _integer(
-                            "start_at_step",
-                            0,
-                            0,
-                            10_000,
-                        ),
-                        _integer(
-                            "end_at_step",
-                            10_000,
-                            0,
-                            10_000,
-                        ),
-                        _LEFTOVER,
-                    ),
+                    rows=_SAMPLING_RANGE,
                 ),
                 Output("LATENT", _LATENT),
             ),

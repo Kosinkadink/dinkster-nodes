@@ -128,6 +128,10 @@ class RandomNoise(Node):
                         "add_noise",
                         _BOOLEAN,
                         default=True,
+                        tooltip=(
+                            "On: generate initial noise from the seed. Off: supply zero noise. "
+                            "Samplers can still use the seed during later steps."
+                        ),
                         widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
                     Output("NOISE", _NOISE),

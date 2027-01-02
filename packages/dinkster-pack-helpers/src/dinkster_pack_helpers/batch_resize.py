@@ -21,6 +21,10 @@ from dinkster_api.v1 import (
 )
 
 RESIZE_METHODS = ("nearest-exact", "bilinear", "bicubic", "area", "lanczos")
+ANTIALIAS_HELP = (
+    "On: smooth fine patterns when shrinking with bilinear or bicubic. "
+    "Off: skip the filter, which can leave jagged edges or stripes."
+)
 
 
 def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
@@ -106,6 +110,7 @@ def batch_resize_section(
                         "antialias",
                         TypeExpr.concrete(CORE_BOOLEAN),
                         default=True,
+                        tooltip=ANTIALIAS_HELP,
                         widget=BooleanWidget(label_on="on", label_off="off"),
                         disabled=Formula(
                             f"{size_key}.method not in ['auto', 'bilinear', 'bicubic']"
