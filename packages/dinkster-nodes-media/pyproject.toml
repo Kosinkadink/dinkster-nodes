@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-media"
-version = "0.0.6"
+version = "0.0.7"
 description = "Dinkster media nodes"
 requires-python = ">=3.12"
 dependencies = [

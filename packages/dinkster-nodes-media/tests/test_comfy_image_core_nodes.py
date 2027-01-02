@@ -3,8 +3,18 @@
 import asyncio
 
 import numpy as np
+import pytest
 import torch
-from dinkster_api.v1 import IMAGE_TYPE, Item, Members, Node, NodeSchema, Output, TypeExpr
+from dinkster_api.v1 import (
+    IMAGE_TYPE,
+    Item,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    TypeExpr,
+    edited_image_from_array,
+)
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
@@ -12,12 +22,68 @@ from dinkster_media.image import register_types
 from dinkster_media.image.ported.image_core import (
     ImageInvert,
 )
+from dinkster_media.image.ported.image_filters import ImageQuantize
 from dinkster_media.image.ported.image_transform import ImageStitch
 from dinkster_schema import build_node_types, build_schemas
+from dinkster_schema.execution import use_needed_outputs
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 
 from tests.lanczos import lanczos_pixels
+
+
+def test_quantize_shared_palette_includes_last_pixel_and_adjacent_colors() -> None:
+    pixels = np.zeros((17, 5, 7, 4), dtype=np.float32)
+    pixels[..., 3] = np.linspace(0, 1, 7)
+    pixels[-1, -1, -1, 0] = 1 / 255
+    source = edited_image_from_array(pixels)
+    with use_needed_outputs(("palette_colors",)):
+        learned = ImageQuantize.execute(
+            image=source, colors=2, method="K-means", scope="shared", dither="none"
+        )
+    assert learned == {"palette_colors": ["#000000", "#010000"]}
+    result = ImageQuantize.execute(
+        image=source, colors=1, dither="none", palette=["black", "#01000080"]
+    )
+    np.testing.assert_array_equal(result["IMAGE"], pixels)
+    separate = ImageQuantize.execute(image=pixels, colors=1, dither="none")
+    assert separate["palette_colors"] == ["#000000"]
+
+
+def test_quantize_weights_frequent_colors_and_keeps_per_image_default() -> None:
+    pixels = np.zeros((2, 1, 2, 3), dtype=np.float32)
+    pixels[1, 0, 1] = [1, 0, 0]
+    shared = ImageQuantize.execute(
+        image=pixels, colors=1, method="K-means", scope="shared", dither="none"
+    )
+    assert shared["palette_colors"] == ["#400000"]
+    separate = ImageQuantize.execute(image=pixels, colors=1, method="K-means", dither="none")
+    np.testing.assert_array_equal(np.asarray(separate["IMAGE"])[:, 0, 0, 0] * 255, [0, 128])
+
+
+@pytest.mark.parametrize("dither", ["none", "floyd-steinberg", "bayer-4"])
+def test_quantize_reuses_deterministic_shared_colors(dither: str) -> None:
+    pixels = np.random.default_rng(924).random((3, 13, 19, 4), dtype=np.float32)
+    result = ImageQuantize.execute(
+        image=pixels, colors=7, method="K-means", scope="shared", dither=dither
+    )
+    palette = result["palette_colors"]
+    assert isinstance(palette, list) and len(palette) == 7
+    reversed_result = ImageQuantize.execute(
+        image=pixels[::-1].copy(), colors=7, method="K-means", scope="shared", dither=dither
+    )
+    assert reversed_result["palette_colors"] == palette
+    rgb = np.asarray(result["IMAGE"])[..., :3]
+    assert {
+        "#" + row.tobytes().hex()
+        for row in np.unique((rgb * 255).astype(np.uint8).reshape(-1, 3), axis=0)
+    } == set(palette)
+    for i in range(3):
+        reused = ImageQuantize.execute(
+            image=pixels[i : i + 1], colors=256, palette=palette, dither=dither
+        )
+        np.testing.assert_array_equal(reused["IMAGE"], np.asarray(result["IMAGE"])[i : i + 1])
+    np.testing.assert_array_equal(np.asarray(result["IMAGE"])[..., 3], pixels[..., 3])
 
 
 def test_inversion_preserves_alpha_and_source_pixels() -> None:
