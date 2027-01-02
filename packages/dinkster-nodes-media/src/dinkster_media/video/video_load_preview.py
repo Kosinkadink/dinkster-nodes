@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import product
 from typing import cast
 
 from dinkster_api.v1 import (
@@ -11,6 +12,7 @@ from dinkster_api.v1 import (
     CustomWidgetDescriptor,
     Editor,
     Formula,
+    MappingSource,
     Node,
     NodeSchema,
     Note,
@@ -18,6 +20,9 @@ from dinkster_api.v1 import (
     Output,
     OutputRepresents,
     Record,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     TypeExpr,
     Use,
@@ -28,35 +33,162 @@ from .video_edits import TRIM_FIELDS, trim_controls, trim_video
 from .video_frames import (
     FRAME_PARAMS,
     SELECTION_FIELDS,
+    fitted_size,
     frame_estimates,
     frame_outputs,
     window_rows,
 )
 from .video_load import load_frames, load_source, video_file
 
+LOADER = "dinkster.video.load_video_preview"
+
+
+def _window_replacement(source: str, prefix: str) -> ReplacementRule:
+    # These inputs count converted frames. Their values and incoming wires must
+    # survive fps changes, so they cannot be folded into a source trim.
+    cases: list[ReplacementCase] = []
+    fields = (
+        "start_frame",
+        "frame_count",
+        "method",
+        *(k for k in SELECTION_FIELDS if k not in ("pick", "fit_to")),
+    )
+    inputs = {"frames." + k: MappingSource.copy(prefix + k) for k in fields}
+    if prefix:
+        # Keep a disabled, configured legacy window intact. Its nested choices
+        # cannot be activated without changing the result of the saved graph.
+        cases.append(
+            ReplacementCase.build(
+                LOADER,
+                when=ReplacementPredicate.all_of(
+                    ReplacementPredicate.value_equals("frames", "off"),
+                    *(
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.value_present("frames." + key)
+                        )
+                        for key in ("pick", "fit_to", "load_as")
+                    ),
+                ),
+                inputs={"file": MappingSource.copy("file"), **inputs},
+                outputs={"video": "video"},
+                slot_variants={"unit": "time", "frames": "off"},
+            )
+        )
+    for pick, output in product(
+        ("every-frame", "every-nth", "random", "evenly-spaced"),
+        ("images", "latent"),
+    ):
+        # Model fit changes no pins. Ship the default case so clients without
+        # choice transfer leave other model fits on their original valid node.
+        choices = {"pick": pick, "fit_to": "nothing", "load_as": output}
+        conditions = [ReplacementPredicate.value_equals(prefix + k, v) for k, v in choices.items()]
+        if prefix:
+            conditions.append(ReplacementPredicate.value_equals("frames", "on"))
+        pins = ("audio", "fps", "frame_count", "load_as.latent" if output == "latent" else "images")
+        cases.append(
+            ReplacementCase.build(
+                LOADER,
+                when=ReplacementPredicate.all_of(*conditions),
+                slot_variants={
+                    "unit": "time",
+                    "frames": "window",
+                    **{"frames." + k: v for k, v in choices.items()},
+                },
+                inputs={
+                    "file": MappingSource.copy("file" if prefix else "video"),
+                    **inputs,
+                    **(
+                        {"frames.load_as.vae": MappingSource.copy(prefix + "load_as.vae")}
+                        if output == "latent"
+                        else {}
+                    ),
+                },
+                outputs={"video": "video", **{"frames." + k: prefix + k for k in pins}},
+            )
+        )
+    return ReplacementRule(source, cases=tuple(cases))
+
 
 class LoadVideoPreview(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        outputs = frame_outputs(edited=True)
-        pins = tuple(Use(row.id) for row in outputs if isinstance(row, Output))
+        load_as, *pins = frame_outputs(edited=True)
+        width, height = fitted_size("file")
+        resize = Section(
+            "resize",
+            label="Resize",
+            collapsed=True,
+            rows=tuple(Use(k) for k in ("width", "height", "method", "fit_to")),
+        )
+        result = Note(
+            "fit_result",
+            Formula(
+                "str(width(file)) + ' x ' + str(height(file)) + ' -> ' + "
+                f"str({width}) + ' x ' + str({height}) + ', ' + "
+                "str(selected_frames) + ' -> ' + str(fitted_frame_count) + ' frames'"
+            ),
+            visible=Formula("fit_to != 'nothing'"),
+            unknown="Model fit available after running",
+        )
         cut_frames = Formula(
             "(frames(file) if unit.start_frame == 0 and unit.frame_count == 0 else "
             "min(max(1, round(duration(file) * fps(file)) - unit.start_frame), "
             "unit.frame_count if unit.frame_count > 0 else round(duration(file) * fps(file)))) "
             "if unit == 'frames' else "
             "frames(file) if unit.start_time == 0 and unit.duration == 0 else "
-            "ceil(fps(file) * min(duration(file), "
-            "-unit.start_time if unit.start_time < 0 else "
-            "max(0, duration(file) - unit.start_time), "
-            "unit.duration if unit.duration > 0 else duration(file)))"
+            # A time range keeps timestamps in [start, end), not ceil(length * fps).
+            "max(0, (min(frames(file), ceil(fps(file) * (cut_start + unit.duration))) "
+            "if unit.duration > 0 else frames(file)) - ceil(fps(file) * cut_start))"
         )
         schema = NodeSchema(
-            node_type="dinkster.video.load_video_preview",
-            display_name="Load Video (Preview)",
+            node_type=LOADER,
+            display_name="Load Video",
             category="video",
-            derived={"cut_frames": cut_frames, **frame_estimates("file", "frames.", edited=True)},
-            search_terms=("trim", "frame selection", "sampling"),
+            derived={
+                "cut_start": Formula(
+                    "max(0, duration(file) + unit.start_time) if unit.start_time < 0 "
+                    "else unit.start_time"
+                ),
+                "cut_frames": cut_frames,
+                **frame_estimates("file", "frames.", edited=True),
+            },
+            search_terms=(
+                "trim",
+                "frame selection",
+                "sampling",
+                "video file",
+                "Load Video (Preview)",
+                "VHS_LoadVideo",
+                "VHS_LoadVideoPath",
+                "LoadVideo",
+            ),
+            replacements=(
+                _window_replacement("dinkster.video.load_video", "frames."),
+                _window_replacement("dinkster.video.get_video_frames", ""),
+                ReplacementRule(
+                    "GetVideoFrames",
+                    preset_name="Get Video Frames",
+                    preset_category="video",
+                    preset_search_terms=(
+                        "video to images",
+                        "GetVideoComponents",
+                        "SampleVideoFrame",
+                    ),
+                    source_body=(),
+                    cases=(
+                        ReplacementCase.build(
+                            LOADER,
+                            slot_variants={
+                                "unit": "time",
+                                "frames": "on",
+                                "frames.pick": "every-frame",
+                                "frames.fit_to": "nothing",
+                                "frames.load_as": "images",
+                            },
+                        ),
+                    ),
+                ),
+            ),
             body=(
                 video_file(),
                 Editor(
@@ -65,6 +197,11 @@ class LoadVideoPreview(Node):
                         "TRIM",
                         {
                             "unfolded": True,
+                            "compactPreset": "GetVideoFrames",
+                            "replacementChoices": {
+                                "dinkster.video.load_video": {"frames.fit_to": "frames.fit_to"},
+                                "dinkster.video.get_video_frames": {"frames.fit_to": "fit_to"},
+                            },
                             "fromInputs": True,
                             "videoEdits": True,
                             "singleRange": True,
@@ -72,6 +209,8 @@ class LoadVideoPreview(Node):
                         },
                         reads={
                             "video": "file",
+                            "frames.start_frame": "frames.start_frame",
+                            "frames.frame_count": "frames.frame_count",
                             "frames.max_output_frames": "frames.max_output_frames",
                             **{f"frames.{name}": f"frames.{name}" for name in SELECTION_FIELDS},
                         },
@@ -85,21 +224,39 @@ class LoadVideoPreview(Node):
                         "' kept at ' + fixed(selected_fps, 2) + ' fps'"
                     ),
                     unknown="Kept frames and rate available after running",
-                    visible=Formula("frames == 'on'"),
+                    visible=Formula("frames != 'off'"),
                 ),
                 Section("trim", label="Trim", collapsed=True, rows=trim_controls()),
                 Choice(
                     "frames",
                     label="Frame Selection",
                     default="off",
-                    shared=outputs,
+                    shared=(*window_rows("file", edited=True), load_as),
                     options=(
                         # Saved whole-file graphs have no nested load_as selection.
                         Option("off", rows=(Use("load_as", required=False, default=None), *pins)),
                         Option(
                             "on",
                             rows=(
-                                *window_rows("file", edited=True),
+                                Use("fps"),
+                                Use("pick"),
+                                Use("max_output_frames"),
+                                resize,
+                                result,
+                                Use("load_as"),
+                                *pins,
+                            ),
+                        ),
+                        Option(
+                            "window",
+                            label="window after fps",
+                            rows=(
+                                Use("fps"),
+                                Use("start_frame"),
+                                Use("frame_count"),
+                                Use("pick"),
+                                resize,
+                                result,
                                 Use("load_as"),
                                 *pins,
                             ),
@@ -137,5 +294,9 @@ class LoadVideoPreview(Node):
             if start or (length and (extent is None or length != float(cast(float, extent)))):
                 value = trim_video(value, unit, strict_duration)
         return cls.outputs(
-            **load_frames(value, frames if frames is not None else Record("off", {}), edited=True)
+            **load_frames(
+                value,
+                frames if frames is not None else Record("off", {}),
+                edited=frames is None or frames.key != "window",
+            )
         )

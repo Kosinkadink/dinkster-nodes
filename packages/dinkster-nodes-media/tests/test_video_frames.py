@@ -39,7 +39,7 @@ def test_custom_fit_starts_from_the_last_named_rule() -> None:
     ):
         values: dict[str, object] = {"fit_to": "custom", **dict(zip(fields, edited, strict=True))}
         before = FormulaValues(values={"fit_to": previous})
-        for step in fit_rows()[0].on_edit:
+        for step in fit_rows(edited=True)[0].on_edit:
             assert isinstance(step, Set) and isinstance(step.value, Formula)
             values[step.field] = parse_formula(step.value.text, scope).evaluate(
                 FormulaValues(values=values, previous=before)
