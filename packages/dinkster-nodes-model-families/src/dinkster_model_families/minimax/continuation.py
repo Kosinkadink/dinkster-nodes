@@ -145,6 +145,11 @@ class MiniMaxH3Continue(Node):
                     "overlap",
                     TypeExpr.concrete(CORE_INT),
                     default=39,
+                    tooltip=(
+                        "Frames reused from the previous clip, included in length. "
+                        "Choose 5, 22, 39 or another step of 17 that fits the previous "
+                        "clip and leaves room for new frames."
+                    ),
                     widget=NumberWidget(min=5, max=3600, step=17),
                 ),
                 Output("LATENT", _LATENT),

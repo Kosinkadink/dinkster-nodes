@@ -46,12 +46,50 @@ def _schema(*, encode: bool) -> NodeSchema:
             default=default,
             widget=NumberWidget(min=minimum, max=4096, step=step),
             label=label,
+            tooltip=help_text,
         )
-        for field, label, default, minimum, step in (
-            ("tile_size", "tile size", 512, 64, 32),
-            ("overlap", "overlap", 64, 0, 32),
-            ("temporal_size", "frames per tile", 64, 8, 4),
-            ("temporal_overlap", "frame overlap", 8, 0, 4),
+        for field, label, default, minimum, step, help_text in (
+            (
+                "tile_size",
+                "tile size",
+                512,
+                64,
+                32,
+                "Tile width and height in image pixels. Smaller tiles usually need less memory.",
+            ),
+            (
+                "overlap",
+                "overlap",
+                64,
+                0,
+                32,
+                "Pixels shared at tile edges. More overlap can hide seams but repeats work."
+                if encode
+                else "Shared pixels to soften seams. Capped at a quarter of the tile "
+                "size, then rounded down to whole latent pixels.",
+            ),
+            (
+                "temporal_size",
+                "frames per tile",
+                64,
+                8,
+                4,
+                "Video frames processed together. Smaller groups reduce peak memory."
+                if encode
+                else "Video frames per tile, rounded down to whole latent frames "
+                "with a minimum of two latent frames.",
+            ),
+            (
+                "temporal_overlap",
+                "frame overlap",
+                8,
+                0,
+                4,
+                "Video frames shared between tiles. More overlap smooths joins but takes longer."
+                if encode
+                else "Shared video frames, rounded down to latent frames. Decode uses "
+                "at least one latent frame even at zero, and at most half a tile.",
+            ),
         )
     )
     source = "pixels" if encode else "samples"
@@ -74,6 +112,10 @@ def _schema(*, encode: bool) -> NodeSchema:
                     "tiles",
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=False,
+                    tooltip=(
+                        "On: work in smaller pieces to reduce peak memory, at the risk of seams. "
+                        "Off: let the VAE manage memory automatically."
+                    ),
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Section(

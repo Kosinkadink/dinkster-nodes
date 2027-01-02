@@ -113,10 +113,15 @@ class VAEDecodeAudioTiled(Node):
                         "tile_size",
                         _INT,
                         default=512,
+                        tooltip="Chunk size in latent positions. Smaller chunks save memory.",
                         widget=NumberWidget(min=32, max=8192, step=8),
                     ),
                     Input(
-                        "overlap", _INT, default=64, widget=NumberWidget(min=0, max=1024, step=8)
+                        "overlap",
+                        _INT,
+                        default=64,
+                        widget=NumberWidget(min=0, max=1024, step=8),
+                        tooltip="Latent positions shared between chunks to soften the joins.",
                     ),
                     Output("AUDIO", _AUDIO),
                 ),
