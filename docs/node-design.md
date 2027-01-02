@@ -13,7 +13,8 @@ Before changing a node's design, inputs, outputs or wiring, show rendered images
 
 ## Name what the user sees, preserve what the graph stores
 
-- Start node titles, groups, member and choice boxes, and sections with a capital: `Resize`, `Values`, `Limits`, `Advanced`. A selector field is a row; its expanded box has a heading.
+- Start node titles, groups, and member and choice boxes with a capital: `Resize`, `Values`, `Limits`. A selector field is a row; its expanded box has a heading.
+- Keep section headings short and use Title Case. Capitalize significant words: `Details`, `Source`, `More Outputs`, `Frame Selection`, `Frame Range at Selected FPS`. Apply this when adding or revising a heading. Leave unrelated headings alone.
 - Use lowercase words separated by spaces for input and output sockets, fields and node editor rows, including acronyms and type names: `image a`, `cfg`, `vae`, `float`, `wipe divider (%)`. For Resize dimensions use `input width` and `input height` on the way in, `width` and `height` on the way out.
 - Let the editor lowercase raw names and replace each underscore with a space. `noise_seed` needs no label. Authored row labels appear verbatim. Use one when it saves space or clarifies meaning: Int and Float show `min` and `max` for `minimum` and `maximum`. Keep Math Expression's `a`, `b`, `c` and `value` lowercase under `Values`.
 - Preserve node types, port IDs, member keys, flattened API names, option values, state, wires, saved files and raw-name search. Match displayed names in help, search summaries and diagnostics. Do not recase user text, third-party labels, wire type chips, panels, dialogs or Settings.
