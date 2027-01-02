@@ -44,11 +44,21 @@ class VideoInfo(Node):
                 Output("duration", TypeExpr.concrete(CORE_FLOAT)),
                 Output("width", TypeExpr.concrete(CORE_INT)),
                 Output("height", TypeExpr.concrete(CORE_INT)),
-                Output("has_audio", TypeExpr.concrete(CORE_BOOLEAN), label="has audio"),
-                Output(
-                    "bit_depth", TypeExpr.concrete(CORE_COMBO), label="bit depth", optional=True
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        Output("has_audio", TypeExpr.concrete(CORE_BOOLEAN), label="has audio"),
+                        Output(
+                            "bit_depth",
+                            TypeExpr.concrete(CORE_COMBO),
+                            label="bit depth",
+                            optional=True,
+                        ),
+                        Output("color_space", TypeExpr.concrete(CORE_COMBO), label="color space"),
+                    ),
                 ),
-                Output("color_space", TypeExpr.concrete(CORE_COMBO), label="color space"),
                 Section(
                     "source",
                     label="Source",

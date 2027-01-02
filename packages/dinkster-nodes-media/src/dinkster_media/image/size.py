@@ -1724,7 +1724,12 @@ class ImageInfo(Node):
             body=(
                 Input("image", MEDIA, accepts_edits=True),
                 *(Output(name, INT) for name in ("width", "height", "count")),
-                *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=tuple(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
+                ),
                 Output("image", MEDIA, mirror=Formula("original")),
             ),
         )
